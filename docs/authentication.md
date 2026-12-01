@@ -69,6 +69,8 @@ Agents and admins authenticate via Better Auth with three supported methods:
 
 There is **no public self-registration** for any method — a user account only ever comes into existence via the first-run setup wizard (`/setup`, see below), `pnpm create:admin` (script), an admin promoting an existing magic-link/Google sign-up (`pnpm make:admin` or the admin panel), or an admin adding them from `/admin/users` (see "Adding a New Agent/Admin" below). Password accounts are never created by an open sign-up form.
 
+**Password sign-up over HTTP is refused.** Better Auth exposes `POST /api/auth/sign-up/email`, so `lib/auth-policy.ts` (wired into `hooks.before` in `lib/auth.ts`) rejects it with `403` whenever the call arrives over HTTP, whether or not password sign-in is enabled. Because the hook runs before the endpoint, a refused call also never reaches the "user already exists" check, so it cannot be used to find out which emails belong to staff. Password accounts are created only by in-process calls to `auth.api.signUpEmail` (the setup wizard and `pnpm create:admin` through `lib/bootstrap-admin.ts`, and `scripts/migrate-zammad-users.ts`) or by an admin through "Add User" (`POST /api/users`). In-process calls carry no `ctx.request`, which is how the hook tells them apart; it is deliberate that `emailAndPassword.disableSignUp` is **not** used, since that would also block these server-side calls. Magic link and Google sign-in do not go through the sign-up endpoint: a first-time sign-in with either creates a `user` with no portal access until an admin assigns a role (see "Roles").
+
 ### First-Run Setup (`/setup`)
 
 On a brand-new install (no admin user exists yet), the operator does **not** need to run a CLI command — the app serves a guided setup wizard so the first admin can be created from the browser:
@@ -269,6 +271,7 @@ platform_settings (db/schema/settings.ts — not a Better Auth table)
 | Deactivated users | Sessions revoked immediately on deactivation |
 | Disabled sign-in methods bypassed via direct API call | `lib/auth.ts`'s `hooks.before` middleware rejects `/sign-in/email`, `/sign-in/magic-link`, `/sign-in/social`, `/request-password-reset`, `/reset-password` server-side when the matching `platform_settings` toggle is off — not just a hidden UI button |
 | Password brute-forcing | Better Auth's built-in rate limiting (on by default in production); 8-character minimum |
+| Open password sign-up / staff email enumeration via `POST /api/auth/sign-up/email` | `lib/auth-policy.ts` rejects that path with `403` for any HTTP call (`ctx.request` set) before the endpoint runs; in-process `auth.api.signUpEmail` calls are unaffected |
 | Locking out all sign-in | The settings API and UI both refuse to disable the last remaining enabled method |
 | Reset link abuse | Rate limited like magic link; single-use; 1-hour expiry; same generic response whether or not the email exists |
 | Password-setup link guessing | Token minted the same unguessable way as customer ticket tokens (`createId()`, cuid2) — see `lib/password-setup-token.ts` |

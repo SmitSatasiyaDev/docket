@@ -1,11 +1,12 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { createAuthMiddleware } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { admin } from "better-auth/plugins/admin";
 import { magicLink } from "better-auth/plugins/magic-link";
 import * as schema from "@/db/schema";
 import { audit } from "@/lib/audit";
+import { enforceAuthPolicy } from "@/lib/auth-policy";
 import { db } from "@/lib/db";
 import { enqueueEmail } from "@/lib/email";
 import { magicLinkTemplate } from "@/lib/email/templates/magic-link";
@@ -121,50 +122,13 @@ export const auth = betterAuth({
     },
   },
   hooks: {
-    // Enforce the admin-configured sign-in method toggles server-side — not
-    // just hiding the button in the UI — so a disabled method can't be used
-    // by posting directly to the API.
-    before: createAuthMiddleware(async (ctx) => {
-      const isPasswordSignIn = ctx.path === "/sign-in/email";
-      const isMagicLinkRequest = ctx.path === "/sign-in/magic-link";
-      const isSocialSignIn = ctx.path === "/sign-in/social";
-      const isPasswordReset =
-        ctx.path === "/request-password-reset" ||
-        ctx.path === "/reset-password";
-      if (
-        !(
-          isPasswordSignIn ||
-          isMagicLinkRequest ||
-          isSocialSignIn ||
-          isPasswordReset
-        )
-      ) {
-        return;
-      }
-
-      const settings = await getPlatformSettings();
-      if (isPasswordSignIn && !settings.passwordLoginEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Password sign-in is disabled.",
-        });
-      }
-      if (isMagicLinkRequest && !settings.magicLinkEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Magic link sign-in is disabled.",
-        });
-      }
-      if (isSocialSignIn && !settings.googleLoginEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Google sign-in is disabled.",
-        });
-      }
-      // Nothing to reset into if password login itself is off.
-      if (isPasswordReset && !settings.passwordLoginEnabled) {
-        throw new APIError("FORBIDDEN", {
-          message: "Password sign-in is disabled.",
-        });
-      }
-    }),
+    // Refuse HTTP sign-up and enforce the admin-configured sign-in method
+    // toggles server-side — not just hiding the button in the UI — so a
+    // disabled method can't be used by posting directly to the API. The rules
+    // live in lib/auth-policy.ts so they can be tested in isolation.
+    before: createAuthMiddleware((ctx) =>
+      enforceAuthPolicy(ctx, getPlatformSettings)
+    ),
   },
   databaseHooks: {
     user: {
