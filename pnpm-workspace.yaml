@@ -12,6 +12,18 @@ allowBuilds:
   "@embedded-postgres/linux-ppc64": true
   "@embedded-postgres/windows-x64": true
   vue-demi: false
+# Security pins for dependencies whose parent hard-pins a vulnerable version.
+# Every other advisory in this tree was cleared by re-resolving inside the
+# parent's declared range (lockfile only), so it needs no override.
+overrides:
+  # @tailwindcss/postcss 4.3.1 pins postcss to exactly 8.5.15 (GHSA-r28c-9q8g-f849,
+  # GHSA-fxqj-rqcc-2cmp). 8.5.34 is the root devDependency's version and the
+  # same ^8.5 line tailwind 4.3.5 itself moved to. Drop once tailwind is bumped.
+  '@tailwindcss/postcss>postcss': 8.5.34
+  # drizzle-kit's deprecated @esbuild-kit/core-utils pins esbuild ~0.18.20
+  # (GHSA-67mh-4wv8-2f99, dev-server CORS only). It only uses transform(), which
+  # is unchanged in 0.25; matches the esbuild drizzle-kit itself depends on.
+  '@esbuild-kit/core-utils>esbuild': 0.25.12
 minimumReleaseAgeExclude:
   - '@types/node@25.9.3'
   - ultracite@7.8.3

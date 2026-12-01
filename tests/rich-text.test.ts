@@ -154,6 +154,25 @@ describe("richTextToHtml", () => {
     expect(html).toContain('target="_blank"');
   });
 
+  // Link and Underline come from StarterKit v3; Docket no longer depends on
+  // @tiptap/extension-link or @tiptap/extension-underline directly.
+  it("renders the underline mark that StarterKit provides", () => {
+    const html = richTextToHtml(
+      JSON.stringify({
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "u", marks: [{ type: "underline" }] },
+            ],
+          },
+        ],
+      })
+    );
+    expect(html).toContain("<u>u</u>");
+  });
+
   it("escapes legacy plain text instead of treating it as markup", () => {
     expect(richTextToHtml("a <b>x</b> & y\nz")).toBe(
       "<p>a &lt;b&gt;x&lt;/b&gt; &amp; y<br>z</p>"

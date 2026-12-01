@@ -4,8 +4,8 @@ import { describe, expect, it } from "vitest";
 import { createEmailStyles, EmailLayout } from "@/lib/email/components/layout";
 import { renderEmailTemplate } from "@/lib/email/renderer";
 
-// Every transactional email goes through renderEmailTemplate -> @react-email/render
-// with components from react-email. This renders the shared layout with the same
+// Every transactional email goes through renderEmailTemplate -> render() as
+// re-exported by react-email, with components from react-email. This renders the shared layout with the same
 // building blocks the templates use, so a render or component upgrade that
 // changes the output contract fails here instead of in a customer's inbox.
 
