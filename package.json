@@ -82,7 +82,7 @@
     "@tiptap/react": "^3.27.1",
     "@tiptap/starter-kit": "^3.27.1",
     "@tiptap/suggestion": "^3.27.1",
-    "better-auth": "^1.6.18",
+    "better-auth": "^1.7.29",
     "clsx": "^2.1.1",
     "daisyui": "^5.7.16",
     "date-fns": "^4.4.0",
@@ -106,7 +106,7 @@
     "tippy.js": "^6.3.7",
     "tsx": "^4.22.4",
     "web-push": "^3.6.7",
-    "zod": "^4.4.3"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.0",

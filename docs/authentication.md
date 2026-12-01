@@ -123,6 +123,7 @@ An admin can add a new agent/admin from **`/admin/users`** ("Add User") instead 
 - Single-use — invalidated immediately after the session is created.
 - If a new link is requested while a previous one is valid, the old link is invalidated.
 - Rate limited: max **5 requests** per email per 15 minutes (Better Auth built-in).
+- **Unverified accounts are reset on sign-in.** If the user a magic link resolves to has `email_verified = false`, Better Auth (1.6.22 and later) deletes every `account` row of that user (the password and any Google link), deletes all their sessions, and only then sets `email_verified = true` and signs them in. A magic link proves control of the mailbox, so nothing created before that proof is trusted. Accounts Docket creates itself (setup wizard, `pnpm create:admin`, the Zammad user migration, **Add User**) are written with `email_verified = true`; `changeEmailAction` sets it back to `false`, so a user who changed their email and then signs in by magic link must set a password again.
 
 ### Session Rules
 
