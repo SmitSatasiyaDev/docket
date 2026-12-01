@@ -60,7 +60,13 @@ export function getClientIp(request: { headers: Headers }): string {
 
 /** Copy of `request` carrying the trusted client IP in `CLIENT_IP_HEADER`. Any
  * value the client sent for that header is replaced, or dropped when no
- * trustworthy address exists, so it cannot be injected. */
+ * trustworthy address exists, so it cannot be injected.
+ *
+ * The copy is built from `request`'s public fields, never `new Request(request,
+ * ...)`. In a route handler Next passes a `Proxy` around its `NextRequest`, and
+ * Node 24's undici reads the input's `#state` private field in that
+ * constructor, which a `Proxy` does not forward: it threw "Cannot read private
+ * member #state" and every /api/auth call returned 500. */
 export function withTrustedClientIp(request: Request): Request {
   const ip = getClientIp(request);
   const headers = new Headers(request.headers);
@@ -68,5 +74,15 @@ export function withTrustedClientIp(request: Request): Request {
   if (ip !== UNTRUSTED_CLIENT_IP && ip !== UNKNOWN_CLIENT_IP) {
     headers.set(CLIENT_IP_HEADER, ip);
   }
-  return new Request(request, { headers });
+  const { method } = request;
+  // `duplex` is required for a stream body but missing from the DOM typings.
+  const init: RequestInit & { duplex: "half" } = {
+    method,
+    headers,
+    // GET and HEAD must not carry a body; `request.body` is already null there.
+    body: method === "GET" || method === "HEAD" ? null : request.body,
+    duplex: "half",
+    signal: request.signal,
+  };
+  return new Request(request.url, init);
 }

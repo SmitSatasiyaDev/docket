@@ -236,4 +236,130 @@ describe("withTrustedClientIp", () => {
     expect(request.headers.get("cookie")).toBe("a=b");
     expect(await request.json()).toEqual({ email: "a@example.com" });
   });
+
+  it("round-trips a form-encoded POST body (OAuth callbacks)", async () => {
+    const request = withTrustedClientIp(
+      new Request("http://localhost:3000/api/auth/callback/apple", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "x-forwarded-for": "203.0.113.7",
+        },
+        body: "code=abc&state=xyz",
+      })
+    );
+    expect(request.method).toBe("POST");
+    expect(request.headers.get("content-type")).toBe(
+      "application/x-www-form-urlencoded"
+    );
+    expect(await request.text()).toBe("code=abc&state=xyz");
+  });
+
+  it("gives GET and HEAD requests no body", () => {
+    for (const method of ["GET", "HEAD"]) {
+      const request = withTrustedClientIp(
+        new Request("http://localhost:3000/api/auth/get-session?x=1", {
+          method,
+          headers: { "x-forwarded-for": "203.0.113.7" },
+        })
+      );
+      expect(request.method).toBe(method);
+      expect(request.url).toBe(
+        "http://localhost:3000/api/auth/get-session?x=1"
+      );
+      expect(request.body).toBeNull();
+      expect(request.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
+    }
+  });
+
+  it("carries the abort signal", () => {
+    const controller = new AbortController();
+    const request = withTrustedClientIp(
+      new Request("http://localhost:3000/api/auth/get-session", {
+        signal: controller.signal,
+      })
+    );
+    expect(request.signal.aborted).toBe(false);
+    controller.abort();
+    expect(request.signal.aborted).toBe(true);
+  });
+
+  // In a route handler Next hands over a Proxy around its NextRequest
+  // (`proxyNextRequest` in next/dist/server/route-modules/app-route/module.js).
+  // `new Request(proxy)` makes Node 24's undici read `proxy.#state`, which a
+  // Proxy does not forward, so it throws "Cannot read private member #state"
+  // and every /api/auth call returned 500.
+  describe("with the Proxy Next passes to route handlers", () => {
+    function nextRouteHandlerProxy(request: Request): Request {
+      return new Proxy(request, {
+        get(target, prop) {
+          // Same receiver trick as Next: methods run against the real target.
+          const value = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }
+
+    it("keeps method, url, headers and the streamed body", async () => {
+      const request = withTrustedClientIp(
+        nextRouteHandlerProxy(
+          post({ cookie: "a=b", "x-forwarded-for": "6.6.6.6, 203.0.113.7" })
+        )
+      );
+      expect(request.method).toBe("POST");
+      expect(request.url).toBe("http://localhost:3000/api/auth/sign-in/email");
+      expect(request.headers.get("cookie")).toBe("a=b");
+      expect(request.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
+      expect(await request.json()).toEqual({ email: "a@example.com" });
+    });
+
+    it("still replaces a client-supplied private header", () => {
+      const request = withTrustedClientIp(
+        nextRouteHandlerProxy(
+          post({
+            [CLIENT_IP_HEADER]: "6.6.6.6",
+            "x-forwarded-for": "203.0.113.7",
+          })
+        )
+      );
+      expect(request.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
+    });
+
+    it("still drops a client-supplied private header with no trusted address", () => {
+      const request = withTrustedClientIp(
+        nextRouteHandlerProxy(post({ [CLIENT_IP_HEADER]: "6.6.6.6" }))
+      );
+      expect(request.headers.has(CLIENT_IP_HEADER)).toBe(false);
+    });
+  });
+
+  // Whatever produced the input (another realm, another fetch implementation),
+  // only its public Request surface may be relied on, never its internal slots.
+  it("accepts a Request-like object that is not a Request instance", async () => {
+    const encoder = new TextEncoder();
+    const controller = new AbortController();
+    const foreign = {
+      url: "http://localhost:3000/api/auth/sign-in/email",
+      method: "POST",
+      headers: new Headers({
+        "content-type": "application/json",
+        [CLIENT_IP_HEADER]: "6.6.6.6",
+        "x-forwarded-for": "203.0.113.7",
+      }),
+      body: new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(encoder.encode('{"email":"a@example.com"}'));
+          stream.close();
+        },
+      }),
+      signal: controller.signal,
+    } as unknown as Request;
+    const request = withTrustedClientIp(foreign);
+    expect(request.method).toBe("POST");
+    expect(request.url).toBe("http://localhost:3000/api/auth/sign-in/email");
+    expect(request.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
+    expect(await request.json()).toEqual({ email: "a@example.com" });
+    controller.abort();
+    expect(request.signal.aborted).toBe(true);
+  });
 });
