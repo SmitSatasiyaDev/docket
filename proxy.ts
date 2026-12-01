@@ -43,6 +43,7 @@ export async function proxy(request: NextRequest) {
   // Admin-only routes
   if (
     (request.nextUrl.pathname.startsWith("/admin") ||
+      request.nextUrl.pathname.startsWith("/orbit") ||
       request.nextUrl.pathname.startsWith("/api/admin")) &&
     !isAdmin
   ) {
@@ -77,6 +78,7 @@ export const config = {
     "/settings/:path*",
     "/tickets/:path*",
     "/admin/:path*",
+    "/orbit/:path*",
     "/canned-responses/:path*",
     "/api/admin/:path*",
     "/api/stats/:path*",

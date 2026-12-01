@@ -1,5 +1,6 @@
 import { createId } from "@paralleldrive/cuid2";
 import { storage } from "@/lib/storage";
+import { ticketAttachmentKey } from "@/lib/storage-keys";
 
 const bytesToMbLabel = (bytes: number) => `${bytes / (1024 * 1024)} MB`;
 
@@ -123,8 +124,7 @@ export async function uploadDecodedAttachments(
   const uploaded: UploadedAttachment[] = [];
   try {
     for (const a of attachments) {
-      const ext = a.filename.split(".").pop() ?? "bin";
-      const storageKey = `tickets/${ticketId}/${createId()}.${ext}`;
+      const storageKey = ticketAttachmentKey(ticketId, a.mimeType);
       await storage.upload(storageKey, a.buffer, a.mimeType);
       uploaded.push({
         id: createId(),

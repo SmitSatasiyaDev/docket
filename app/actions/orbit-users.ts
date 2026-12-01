@@ -3,7 +3,7 @@
 import { eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { ADMIN_ROLE, AGENT_ROLE } from "@/config/platform";
-import { user } from "@/db/schema";
+import { session, user } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { requireAdmin } from "@/lib/authz";
 import { db } from "@/lib/db";
@@ -55,6 +55,11 @@ export async function toggleUserBanAction(formData: FormData): Promise<void> {
       updatedAt: new Date(),
     })
     .where(eq(user.id, userId));
+
+  // Revoke all active sessions on ban, as PATCH /api/users/[id] does.
+  if (banned) {
+    await db.delete(session).where(eq(session.userId, userId));
+  }
 
   await audit({
     action: banned ? "orbit.user_banned" : "orbit.user_unbanned",

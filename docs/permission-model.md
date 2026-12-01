@@ -113,19 +113,31 @@ its very next request, no redeploy required.
 
 ---
 
-## Middleware
+## Proxy
 
-A Next.js middleware at `middleware.ts` enforces route protection:
+Next.js 16 renamed `middleware.ts` to `proxy.ts`. The proxy at `proxy.ts` enforces route protection for the paths in its `config.matcher`; every other path is unguarded by the proxy.
 
 | Path pattern | Guard |
 |-------------|-------|
-| `/submit`, `/ticket/*`, `/my-tickets` | Public — no redirect |
-| `/login` | Redirect to `/dashboard` if session exists |
-| `/dashboard/*`, `/tickets/*` | Redirect to `/login` if no session or wrong role |
-| `/admin/*` | Redirect to `/dashboard` if not admin |
-| `/orbit/*` | Redirect to `/dashboard` if not admin |
+| `/submit`, `/ticket/*`, `/my-tickets` | Not matched — public |
+| `/dashboard/*`, `/tickets/*`, `/settings/*`, `/canned-responses/*` | Redirect to `/login` if no session or not an agent/admin |
+| `/admin/*`, `/orbit/*` | Same, plus redirect to `/tickets` if not admin |
+| `/api/admin/*` | `401` without a session, `403` if not admin |
+| Other matched `/api/*` (`stats`, `agents`, `users`, `account`, `notifications`, `canned-responses`, `customers`) | `401` without a session, `403` if not agent/admin |
 
-Middleware only handles redirects — it does not enforce data access. All data-level checks are in the API routes.
+A banned user is treated as signed out (redirect to `/login`, or `403` on API paths).
+
+The proxy only handles access to routes — it does not enforce data access. All data-level checks are in the API routes.
+
+### Identity headers
+
+For matched paths the proxy **overwrites** `x-user-id`, `x-user-name`, `x-user-email` and `x-user-role` from the validated session, so any value the client sent is discarded. `getSessionUserFromRequest()`, `requireAgentFromRequest()` and `requireAdminFromRequest()` in `lib/authz.ts` read those headers and are therefore only safe in route handlers on proxy-matched paths. Routes outside the matcher (for example `/api/tickets/*`, which customers also use) must not use them; they check the session directly (see `getTicketAgent()` in `lib/tickets/agent-session.ts`).
+
+Layouts, pages and server actions use `getSessionUser()`, `requireAgent()` and `requireAdmin()` from `lib/authz.ts`. These do **not** trust the headers: they validate the session with `auth.api.getSession()` (cached for the request, served from Better Auth's cookie cache) and treat a banned user as signed out. That matters because server actions are reachable with client-chosen headers, and a page outside the matcher would otherwise believe forged `x-user-*` values.
+
+### Orbit
+
+`/orbit/*` (platform admin) is admin-only. It is guarded twice: the proxy matches it and redirects non-admins, and `app/(orbit)/layout.tsx` plus the Orbit server actions in `app/actions/orbit-users.ts` call `requireAdmin()`. Banning a user from Orbit also deletes that user's sessions, as `PATCH /api/users/[id]` does.
 
 ---
 

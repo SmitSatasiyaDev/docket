@@ -1,10 +1,11 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { cache } from "react";
 import { ADMIN_ROLE, AGENT_ROLE } from "@/config/platform";
 import { auth } from "@/lib/auth";
 
 // Direct session lookup — only use on non-middleware-protected routes (login, post-auth, landing page).
-// Middleware-protected routes should use getSessionUser() instead (reads from injected headers).
+// Proxy-protected pages should use getSessionUser() instead (cached per request).
 export async function getCurrentSession() {
   return auth.api.getSession({ headers: await headers() });
 }
@@ -35,21 +36,25 @@ export type SessionUser = {
   role: string;
 };
 
-// Reads user info from request headers injected by middleware.
-// Never calls auth.api.getSession() — middleware already validated the session.
-export async function getSessionUser(): Promise<SessionUser | null> {
-  const h = await headers();
-  const id = h.get("x-user-id");
-  if (!id) {
+// Identity for layouts, pages and server actions. Validates the real session
+// instead of trusting x-user-* headers: those are only trustworthy on paths the
+// proxy matched (it overwrites them), while server actions and any unmatched
+// page receive whatever headers the client sent. The default cookieCache keeps
+// this to a signed-cookie check, and cache() makes it one lookup per request.
+// A banned user counts as no user.
+export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user || session.user.banned) {
     return null;
   }
+  const { id, name, email, role } = session.user;
   return {
     id,
-    name: h.get("x-user-name") ?? "",
-    email: h.get("x-user-email") ?? "",
-    role: h.get("x-user-role") ?? "",
+    name: name ?? "",
+    email,
+    role: (role as string | null | undefined) ?? "",
   };
-}
+});
 
 export async function requireAgent(): Promise<SessionUser> {
   const user = await getSessionUser();
@@ -73,7 +78,9 @@ export async function requireAdmin(): Promise<SessionUser> {
   return user;
 }
 
-// For use inside API route handlers — reads from the request object directly.
+// For use inside API route handlers on proxy-matched paths — the proxy always
+// overwrites x-user-*, so reading them from the request object is safe there.
+// Do NOT use these on a path outside proxy.ts's matcher.
 export function getSessionUserFromRequest(
   request: Request
 ): SessionUser | null {

@@ -17,6 +17,7 @@ import { isRichTextEmpty, richTextToPlainText } from "@/lib/rich-text";
 import { getAttachmentLimits } from "@/lib/settings";
 import { computeSlaTransition } from "@/lib/sla";
 import { storage } from "@/lib/storage";
+import { ticketAttachmentKey } from "@/lib/storage-keys";
 import { isClosedStatusSlug } from "@/lib/ticket-config";
 import {
   checkTicketStorage,
@@ -274,8 +275,7 @@ export async function POST(
   }> = [];
 
   for (const file of attachmentFiles) {
-    const ext = file.name.split(".").pop() ?? "bin";
-    const storageKey = `tickets/${ticketId}/${createId()}.${ext}`;
+    const storageKey = ticketAttachmentKey(ticketId, file.type);
     const buffer = Buffer.from(await file.arrayBuffer());
     await storage.upload(storageKey, buffer, file.type);
     uploadedAttachments.push({

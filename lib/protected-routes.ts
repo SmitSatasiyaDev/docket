@@ -5,6 +5,7 @@ export const PROTECTED_PAGE_PREFIXES = [
   "/dashboard",
   "/tickets",
   "/admin",
+  "/orbit",
   "/canned-responses",
 ] as const;
 

@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 import { getAttachmentLimits } from "@/lib/settings";
 import { storage } from "@/lib/storage";
+import { ticketAttachmentKey } from "@/lib/storage-keys";
 import {
   checkTicketStorage,
   ticketStorageError,
@@ -134,8 +135,7 @@ export async function POST(request: NextRequest) {
 
   try {
     for (const file of attachmentFiles) {
-      const ext = file.name.split(".").pop() ?? "bin";
-      const storageKey = `tickets/${ticketId}/${createId()}.${ext}`;
+      const storageKey = ticketAttachmentKey(ticketId, file.type);
       const buffer = Buffer.from(await file.arrayBuffer());
       await storage.upload(storageKey, buffer, file.type);
       uploadedAttachments.push({

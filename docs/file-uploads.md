@@ -59,12 +59,15 @@ three drivers implement the same interface (`upload`, `download`, `delete`,
 ### Storage Key Format
 
 ```
-tickets/{ticketId}/{uuid}/{originalFilename}
+tickets/{ticketId}/{cuid}.{ext}        ticket attachments
+branding/{logo|logo-dark|favicon}-{cuid}.{ext}   Admin → Appearance uploads
 ```
 
-Example: `tickets/cm3abc123/cm9xyz456/screenshot.png`
+Example: `tickets/cm3abc123/cm9xyz456.png`
 
-The `uuid` segment ensures no filename collisions if the same filename is uploaded multiple times.
+The `cuid` ensures no filename collisions if the same filename is uploaded multiple times.
+
+**The extension comes from the validated MIME type, never from the client's filename.** `extensionForMimeType()` in `lib/storage-keys.ts` maps the allowed MIME types to an extension (`image/jpeg` → `jpg`, `text/plain` → `txt`, …) and falls back to `bin`; `ticketAttachmentKey()` builds ticket keys with it. This matters because `/api/files` picks the response `Content-Type` from the stored extension. The original filename is kept in the `ticket_attachments` row and shown in the UI, but never appears in the key.
 
 ### `STORAGE_DRIVER` — choosing a driver
 
@@ -140,8 +143,42 @@ deliberate, not a limitation:
 - Keeps `storage.url()` **synchronous** — callers build it inline in
   `.map()` (e.g. `items.map(a => ({ url: storage.url(a.storageKey) }))`)
   without awaiting per attachment.
-- Keeps ticket-attachment access control in Docket's own route
-  rather than handing out cloud URLs (signed or public) directly.
+- Keeps file serving in Docket's own route rather than handing out cloud
+  URLs (signed or public) directly.
+
+`/api/files` does **not** check who is asking: it is public, and a file
+is protected only by its unguessable key (a `cuid` inside the ticket's
+folder). What the route does enforce, for every driver:
+
+- **Key validation** (`storageKeyFromSegments()` in `lib/storage-keys.ts`).
+  The key must have no empty segments, no `.` or `..`, no backslash or NUL,
+  must not be absolute, and no URL segment may itself contain `/` (Next decodes
+  `%2F`). Its first segment must be one of the allowed prefixes, `tickets` or
+  `branding`, with something beneath it. Anything else returns `404
+  { "error": "File not found" }`, the same as a missing file. When a feature
+  starts storing files under a new prefix, add it to `STORAGE_KEY_PREFIXES`.
+- **Containment on the local driver.** Every `upload`, `download` and `delete`
+  resolves the path and refuses anything not strictly inside `./uploads`.
+- **Fixed `Content-Type`**, from the stored extension: `jpg`/`jpeg`, `png`,
+  `gif`, `webp`, `ico`, `svg`, `pdf`, `zip`, `txt`. Any other extension is
+  `application/octet-stream`.
+- **`X-Content-Type-Options: nosniff`** on every response.
+- **`Content-Disposition: attachment`** for everything except raster images
+  (JPEG, PNG, WebP, GIF, ICO), PDFs and plain text, which still open inline.
+  That is safe because the `Content-Type` is fixed and `nosniff` stops the
+  browser from guessing a different one. ZIPs and unknown types download
+  instead of rendering on the app's origin.
+- **SVG** is sent with `Content-Security-Policy: default-src 'none';
+  style-src 'unsafe-inline'; sandbox`, so scripts cannot run even if the file
+  is opened directly. Under `tickets/` an SVG is also an attachment download.
+  Under `branding/` it has no `Content-Disposition`, so SVG logos still render
+  in `<img>`.
+- `Cache-Control: private, max-age=3600` as before.
+
+These rules apply to files stored before this change too, because they are
+decided at read time from the key. SVG is not in the ticket-attachment MIME
+allowlist (it is only accepted for branding uploads), but an older `.svg` key
+may exist from before the extension was derived from the MIME type.
 
 ### DB Storage
 

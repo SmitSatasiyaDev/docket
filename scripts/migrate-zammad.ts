@@ -25,6 +25,7 @@ import {
   textToRichTextJson,
 } from "@/lib/rich-text";
 import { storage } from "@/lib/storage";
+import { ticketAttachmentKey } from "@/lib/storage-keys";
 import { getOrCreateTagId, normalizeTagName } from "@/lib/tags";
 import {
   getDefaultPriority,
@@ -1226,10 +1227,7 @@ async function stageAttachment(
     )
       .split(";")[0]
       .trim();
-    const ext = att.filename.includes(".")
-      ? att.filename.split(".").pop()
-      : "bin";
-    const storageKey = `tickets/${ticketId}/${createId()}.${ext}`;
+    const storageKey = ticketAttachmentKey(ticketId, mimeType);
 
     if (!DRY_RUN) {
       await storage.upload(storageKey, buffer, mimeType);

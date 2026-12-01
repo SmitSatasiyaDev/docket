@@ -58,3 +58,6 @@ docket-db-*
 .brainer/index.db-*
 .brainer/models/
 .brainer/hooks/
+
+# Claude Code local state (worktrees, agent notes)
+.claude/

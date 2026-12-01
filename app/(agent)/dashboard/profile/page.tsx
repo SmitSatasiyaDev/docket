@@ -22,8 +22,8 @@ export const metadata = { title: "Your Profile" };
 
 // This page's queries need the CURRENT session's token (to flag it "Current"
 // in the sessions list) — requireSession() hits the DB directly for that,
-// unlike getSessionUser() which only reads identity out of middleware
-// headers. See lib/authz.ts.
+// unlike getSessionUser() which returns only the cached identity fields
+// (no session token). See lib/authz.ts.
 export default async function ProfilePage() {
   const current = await requireSession();
 

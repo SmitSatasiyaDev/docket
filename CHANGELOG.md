@@ -7,6 +7,14 @@ Notable changes to Docket. The format follows
 Docket is below 1.0.0, so a minor version bump can still contain a breaking change.
 Anything needing manual work on upgrade is called out under **Upgrade notes**.
 
+## [Unreleased]
+
+### Security
+
+- **Orbit is now behind the proxy.** `/orbit/*` was missing from the proxy matcher, so a request with forged `x-user-*` headers was treated as an admin. It is now guarded like `/admin/*`, and layouts, pages and server actions validate the real session instead of trusting those headers. Banning a user from Orbit also revokes their sessions.
+- **Fixed path traversal in `/api/files`.** A crafted key (for example `..%2F..%2F…`) could read arbitrary files the server process could access on the local storage driver. Keys are now validated against an allowlist of prefixes (`tickets/`, `branding/`), and the local driver refuses any path outside `./uploads`.
+- **Fixed stored XSS through uploaded SVG.** Attachment extensions are now derived from the validated MIME type instead of the client filename, and `/api/files` sends `X-Content-Type-Options: nosniff`, forces download for anything that is not an image, PDF or plain text, and serves SVG with a sandboxing Content-Security-Policy. This also covers files uploaded before the fix.
+
 ## [0.9.0] - 2026-11-27
 
 ### Added

@@ -5,6 +5,7 @@ import {
   getStorageSettings,
   type StorageSettings,
 } from "@/lib/integration-settings";
+import { resolveUploadPath } from "@/lib/storage-keys";
 
 const UPLOADS_DIR = path.join(process.cwd(), "uploads");
 
@@ -16,17 +17,19 @@ async function ensureDir(dir: string) {
 // MUST be a persistent volume in Docker or a redeploy wipes every upload; see
 // docker-compose.yml and docs/file-uploads.md.
 const fsDriver = {
+  // Every path goes through resolveUploadPath, which refuses anything that
+  // resolves outside UPLOADS_DIR (a key with `..`, or an absolute path).
   async upload(key: string, buffer: Buffer): Promise<void> {
-    const dest = path.join(UPLOADS_DIR, ...key.split("/"));
+    const dest = resolveUploadPath(UPLOADS_DIR, key);
     await ensureDir(path.dirname(dest));
     await fs.writeFile(dest, buffer);
   },
   async download(key: string): Promise<Buffer> {
-    const src = path.join(UPLOADS_DIR, ...key.split("/"));
+    const src = resolveUploadPath(UPLOADS_DIR, key);
     return fs.readFile(src);
   },
   async delete(key: string): Promise<void> {
-    const target = path.join(UPLOADS_DIR, ...key.split("/"));
+    const target = resolveUploadPath(UPLOADS_DIR, key);
     await fs.unlink(target).catch(() => undefined);
   },
 };
