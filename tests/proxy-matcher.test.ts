@@ -77,19 +77,16 @@ describe("proxy identity headers", () => {
     return proxy(new NextRequest("http://localhost/tickets"));
   }
 
-  it.each([
-    ["张伟"],
-    ["Иван"],
-    ["Łukasz"],
-    ["Sam 🚀"],
-    ["line one\nline two"],
-  ])("does not throw for the name %j and forwards it encoded", async (name) => {
-    const res = await forward(name, "user@example.com");
-    expect(res.headers.get("x-middleware-next")).toBe("1");
-    expect(res.headers.get("x-middleware-request-x-user-name")).toBe(
-      encodeURIComponent(name)
-    );
-  });
+  it.each([["张伟"], ["Иван"], ["Łukasz"], ["Sam 🚀"], ["line one\nline two"]])(
+    "does not throw for the name %j and forwards it encoded",
+    async (name) => {
+      const res = await forward(name, "user@example.com");
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+      expect(res.headers.get("x-middleware-request-x-user-name")).toBe(
+        encodeURIComponent(name)
+      );
+    }
+  );
 
   it("forwards the email encoded too", async () => {
     const res = await forward("Jane", "jané+tag@example.com");

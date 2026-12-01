@@ -11,16 +11,17 @@ import {
 const STRONG = "k3Jx9vQp2LmZ8wRtY5uN7bHc4DfGs1AeXo6VzTiU0qWy";
 
 describe("checkAppSecret", () => {
-  it.each(
-    PUBLISHED_PLACEHOLDER_SECRETS
-  )("refuses the published placeholder %s at runtime and says how to fix it", (placeholder) => {
-    expect(() => checkAppSecret(placeholder, { buildPhase: false })).toThrow(
-      /openssl rand -base64 36/
-    );
-    expect(() => checkAppSecret(placeholder, { buildPhase: false })).toThrow(
-      /APP_SECRET/
-    );
-  });
+  it.each(PUBLISHED_PLACEHOLDER_SECRETS)(
+    "refuses the published placeholder %s at runtime and says how to fix it",
+    (placeholder) => {
+      expect(() => checkAppSecret(placeholder, { buildPhase: false })).toThrow(
+        /openssl rand -base64 36/
+      );
+      expect(() => checkAppSecret(placeholder, { buildPhase: false })).toThrow(
+        /APP_SECRET/
+      );
+    }
+  );
 
   it("still refuses a placeholder that has stray whitespace around it", () => {
     expect(() =>

@@ -24,9 +24,28 @@
       "!workers/**/.wrangler"
     ]
   },
+  // Ultracite 7.9 to 7.12 added rules and assists that the codebase was never
+  // written against (about 2,200 findings: 454 inline JSX handlers, 120
+  // possible leaked renders, 1,518 key-order moves, ...). They are switched off
+  // below, marked "since ultracite 7.12", so the enforced rule set stays what it
+  // was before the upgrade. Adopt them one at a time in their own change.
+  "assist": {
+    "actions": {
+      "source": {
+        "useSortedKeys": "off",
+        "useSortedPackageJson": "off"
+      }
+    }
+  },
   "linter": {
     "rules": {
       "suspicious": {
+        // since ultracite 7.12
+        "noLeakedRender": "off",
+        "noEqualsToNull": "off",
+        "noUnnecessaryConditions": "off",
+        "noNestedPromises": "off",
+        "noShadow": "off",
         "noExplicitAny": "error",
         "noUnknownAtRules": "off",
         "noConsole": "off",
@@ -39,6 +58,11 @@
         "noImplicitAnyLet": "off"
       },
       "style": {
+        // since ultracite 7.12
+        "noIncrementDecrement": "off",
+        "useDestructuring": "off",
+        "useConsistentMethodSignatures": "off",
+        "useErrorCause": "off",
         "noMagicNumbers": "off",
         "noNestedTernary": "off",
         "useConsistentTypeDefinitions": "off",
@@ -56,6 +80,8 @@
         "useSortedClasses": "off"
       },
       "complexity": {
+        // since ultracite 7.12
+        "noDivRegex": "off",
         "noExcessiveCognitiveComplexity": "off",
         "useSimplifiedLogicExpression": "off",
         "noVoid": "off",
@@ -65,10 +91,17 @@
         "noSvgWithoutTitle": "off"
       },
       "correctness": {
+        // since ultracite 7.12. The beforeInteractive script is the root-layout
+        // theme bootstrap, which the App Router documents as the right place.
+        "noBeforeInteractiveScriptOutsideDocument": "off",
+        "noUnsafeOptionalChaining": "off",
         "useUniqueElementIds": "off",
         "useImageSize": "off"
       },
       "performance": {
+        // since ultracite 7.12
+        "noJsxPropsBind": "off",
+        "noAwaitInLoops": "off",
         "noBarrelFile": "off",
         "useTopLevelRegex": "off",
         "noNamespaceImport": "off"

@@ -238,41 +238,45 @@ beforeEach(() => {
 });
 
 describe("a banned agent on agent-session ticket routes", () => {
-  it.each(
-    AGENT_ROUTES
-  )("%s returns 401 for a banned agent", async (_name, call) => {
-    getSession.mockResolvedValue(BANNED_AGENT);
-    const res = await call();
-    expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: "Unauthorized." });
-  });
+  it.each(AGENT_ROUTES)(
+    "%s returns 401 for a banned agent",
+    async (_name, call) => {
+      getSession.mockResolvedValue(BANNED_AGENT);
+      const res = await call();
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "Unauthorized." });
+    }
+  );
 
-  it.each(
-    AGENT_ROUTES
-  )("%s returns 401 for a banned admin", async (_name, call) => {
-    getSession.mockResolvedValue(BANNED_ADMIN);
-    const res = await call();
-    expect(res.status).toBe(401);
-  });
+  it.each(AGENT_ROUTES)(
+    "%s returns 401 for a banned admin",
+    async (_name, call) => {
+      getSession.mockResolvedValue(BANNED_ADMIN);
+      const res = await call();
+      expect(res.status).toBe(401);
+    }
+  );
 
-  it.each(
-    AGENT_ROUTES
-  )("%s still returns 401 with no session at all", async (_name, call) => {
-    getSession.mockResolvedValue(null);
-    const res = await call();
-    expect(res.status).toBe(401);
-  });
+  it.each(AGENT_ROUTES)(
+    "%s still returns 401 with no session at all",
+    async (_name, call) => {
+      getSession.mockResolvedValue(null);
+      const res = await call();
+      expect(res.status).toBe(401);
+    }
+  );
 });
 
 describe("a banned admin on admin-only ticket routes", () => {
-  it.each(
-    ADMIN_ROUTES
-  )("%s returns 401 for a banned admin", async (_name, call) => {
-    getSession.mockResolvedValue(BANNED_ADMIN);
-    const res = await call();
-    expect(res.status).toBe(401);
-    expect(await res.json()).toEqual({ error: "Unauthorized." });
-  });
+  it.each(ADMIN_ROUTES)(
+    "%s returns 401 for a banned admin",
+    async (_name, call) => {
+      getSession.mockResolvedValue(BANNED_ADMIN);
+      const res = await call();
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "Unauthorized." });
+    }
+  );
 });
 
 describe("routes shared with customers (token branch untouched)", () => {
