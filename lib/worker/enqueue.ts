@@ -14,6 +14,14 @@ async function initBoss() {
     supervise: false,
   });
 
+  // pg-boss emits "error" for its own background failures (instance heartbeat,
+  // queue cache refresh, a dropped connection). Node throws on an "error" event
+  // with no listener, which would take the web process down. Attach before
+  // start(): start() itself can emit one.
+  instance.on("error", (error) => {
+    console.error("[queue] pg-boss error", error);
+  });
+
   await instance.start();
   await ensureJobQueues(instance);
   boss = instance;

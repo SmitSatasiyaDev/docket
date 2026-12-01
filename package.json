@@ -89,7 +89,7 @@
     "linkifyjs": "^4.4.0",
     "next": "16.4.6",
     "nodemailer": "^10.6.2",
-    "pg-boss": "^12.19.1",
+    "pg-boss": "^12.40.0",
     "postgres": "^3.4.10",
     "pusher": "^5.3.4",
     "pusher-js": "^8.6.0",

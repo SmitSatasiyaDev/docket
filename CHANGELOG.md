@@ -43,6 +43,7 @@ Anything needing manual work on upgrade is called out under **Upgrade notes**.
 
 - **Toasts follow the app's light and dark mode, and four redundant dependencies are gone.** The toaster read `next-themes`, but nothing renders that provider, so toasts followed the operating system instead of the mode an admin chose under **Admin → Appearance**. It now follows the `dark` class on the page, which the agent and admin portals set and the customer portal clears, so the customer portal's toasts stay light. `next-themes` is removed. `@tiptap/extension-link` and `@tiptap/extension-underline` are removed because `@tiptap/starter-kit` already bundles them at the same version, and the editor's link options still apply. `@react-email/render` is removed because `react-email` re-exports the same `render`, which `lib/email/renderer.ts` now imports.
 - **Routine minor and patch dependency updates.** Within each package's current major (current minor for 0.x): the three `@aws-sdk` packages (client-s3, s3-presigned-post, s3-request-presigner) 3.1086.0 to 3.1181.0, kept on one version for `files-sdk`; `daisyui` 5.7.16 to 5.8.3; `tailwindcss` and `@tailwindcss/postcss` 4.3.1 to 4.3.5; `recharts` 3.8.0 to 3.11.3; `linkifyjs` 4.3.3 to 4.4.0; `tailwind-merge` 3.6.0 to 3.7.1; `sonner` 2.0.7 to 2.0.8; `react-day-picker` 10.0.1 to 10.0.2; `pusher-js` 8.5.0 to 8.6.0; `drizzle-orm` 0.45.2 to 0.45.4; `postgres` 3.4.9 to 3.4.10. The temporary `@tailwindcss/postcss>postcss` override in `pnpm-workspace.yaml` is removed, because Tailwind CSS 4.3.5 resolves `postcss` 8.5.34 on its own. `@scalar/api-reference-react` stays at 0.9.98, because 0.9.99 is still inside pnpm's release-age window. No application code changed. The compiled CSS still contains every daisyUI class the app uses; 55 daisyUI size and position variant classes the app never references are no longer emitted, and daisyUI 5.8 wraps its transitions in `prefers-reduced-motion: no-preference`. Visible effects: `tailwind-merge` 3.7.1 no longer lets a later font-size class such as `text-lg` drop an earlier `leading-*` class (3.7.2 restores the old result and is not yet installable), and `linkifyjs` 4.4.0 also links a query string or fragment that directly follows a bare domain. A new `tests/chart-dom.test.ts` pins the Recharts DOM that `components/ui/chart.tsx` styles.
+- **Upgraded pg-boss from 12.19.1 to 12.40.0**, the job queue behind email and webhook delivery. It stays within 12.x, so the API Docket uses (`createQueue`, `schedule`, `work` with `includeMetadata`, `send` with `startAfter` and `singletonKey`, `stop`, the `error` event) is unchanged, and every queue keeps its policy, retry and expiry settings. Scheduled jobs are now created by the scheduler itself instead of through pg-boss's internal `__pgboss__send-it` queue, and a schedule that is new or changed sends its first job for the next occurrence after it was stored. Re-registering an unchanged schedule, as the worker does on every boot, changes nothing. The web server's pg-boss instance now registers an `error` listener (`lib/worker/enqueue.ts`). 12.40 makes every pg-boss instance write a heartbeat to the database every 30 seconds and report a failed one as an `error` event, and Node throws on an `error` event nobody listens to, so without the listener one dropped database connection at the wrong moment ended the web process. The worker already had a listener. pg-boss 12.40 also pulls in `rrule-temporal`, a second copy of `pg` (8.23.1, beside the 8.21.0 the rest of the app uses) and a newer `cron-parser`; `@opentelemetry/api`, already present through Next.js and Better Auth, becomes a non-optional peer.
 
 ### Fixed
 
@@ -84,6 +85,27 @@ Anything needing manual work on upgrade is called out under **Upgrade notes**.
   (`docker compose` migrate service, the image entrypoint, or `pnpm db:migrate`) and needs no
   manual work. It takes a short write lock on `session`, `account` and `verification` while each
   index builds, which on a normal install is a fraction of a second.
+- **pg-boss migrates its own database schema on first start.** pg-boss keeps its tables in the
+  `pgboss` schema and upgrades them itself, not through Drizzle, so the migrate step and CI's
+  migration check do not cover it. The first process that starts on 12.40.0, the web server or
+  the worker, whichever comes first, takes a Postgres advisory lock and moves the schema from
+  version 31 (pg-boss 12.19) to 48 in one transaction. Any other process that starts at the
+  same time waits for the lock and then continues; nothing is applied twice. In testing this
+  took well under a second on a small install. It adds columns and tables and rewrites no rows.
+  The new indexes are built afterwards in the background, concurrently and without blocking
+  reads or writes, so an install with a very large job table can show higher database load for
+  a while after the first start. The transaction stops waiting for a lock after 30 seconds; if
+  that happens the process fails to start, and the worker retries on its own. Jobs already
+  queued, delayed or scheduled survive the upgrade and run as before.
+- **Rolling back the pg-boss upgrade needs no schema change.** pg-boss 12.19.1 does not refuse
+  a newer schema, and in testing it started, ran its handlers and processed new jobs against the
+  version 48 schema, so you can redeploy the previous image without touching the database.
+  That is a tested workaround rather than a supported combination. A real downgrade of the
+  schema is possible one version at a time with pg-boss's own `pg-boss rollback` command, which
+  drops the columns and tables the newer versions added. Stop all Docket processes first and
+  take a backup. For the same reason a rolling deploy, where old and new processes overlap
+  briefly, is expected to work; it was tested with each version on its own against the migrated
+  schema, not with both running at once.
 - `POST /api/setup` can now answer `409` while another setup request is running. Better Auth's
   `/api/auth/admin/*` endpoints answer `403`; if you called them directly with an admin session,
   use the Docket admin screens or `/api/users` instead.
