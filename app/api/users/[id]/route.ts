@@ -1,5 +1,5 @@
 import { APIError } from "better-auth/api";
-import { count, eq } from "drizzle-orm";
+import { and, count, eq, ne } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { ADMIN_ROLE, AGENT_ROLE } from "@/config/platform";
@@ -162,6 +162,22 @@ export async function PATCH(
         { status: 500 }
       );
     }
+
+    // setUserPassword rewrites the hash but leaves every session alive, and the
+    // usual reason for an admin reset is a suspected takeover. End the target's
+    // sessions; if the admin set their OWN password, keep the one they are using.
+    let keepToken: string | undefined;
+    if (id === adminUser.id) {
+      const current = await auth.api.getSession({ headers: request.headers });
+      keepToken = current?.session.token;
+    }
+    await db
+      .delete(session)
+      .where(
+        keepToken
+          ? and(eq(session.userId, id), ne(session.token, keepToken))
+          : eq(session.userId, id)
+      );
 
     await audit({
       action: "user.password_set_by_admin",

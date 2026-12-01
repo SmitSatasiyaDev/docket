@@ -1,10 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { requestPasswordSetupAction } from "@/app/actions/profile";
+import { useActionState, useState } from "react";
+import { logoutAction } from "@/app/actions/auth";
+import {
+  type ActionState,
+  requestPasswordSetupAction,
+} from "@/app/actions/profile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { authClient } from "@/lib/auth-client";
+
+const initialState: ActionState = {};
 
 /** `hasPassword` is false for accounts with no `credential` row yet — invited by
  * magic link, or Google-only. They get a "set a password" flow rather than a
@@ -146,11 +152,32 @@ function ChangePasswordForm() {
 }
 
 function SetPasswordPrompt() {
+  const [state, action, pending] = useActionState(
+    requestPasswordSetupAction,
+    initialState
+  );
+
   return (
-    <form action={requestPasswordSetupAction}>
-      <Button type="submit" variant="outline">
-        Set a password
-      </Button>
-    </form>
+    <div className="space-y-3">
+      <form action={action}>
+        <Button disabled={pending} type="submit" variant="outline">
+          {pending ? "Opening…" : "Set a password"}
+        </Button>
+      </form>
+      {state.error && (
+        <p className="rounded-md bg-error/10 px-3 py-2 text-sm text-error">
+          {state.error}
+        </p>
+      )}
+      {/* A stale session can't set a password; the fix is a fresh sign-in. The
+          logout action ends the session and lands on /login. */}
+      {state.reauth && (
+        <form action={logoutAction}>
+          <Button type="submit" variant="outline">
+            Sign out and sign in again
+          </Button>
+        </form>
+      )}
+    </div>
   );
 }

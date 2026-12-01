@@ -1,18 +1,33 @@
 "use server";
 
+import { APIError } from "better-auth/api";
 import { and, count, eq, inArray, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { ADMIN_ROLE } from "@/config/platform";
 import { account, session as sessionTable, user } from "@/db/schema";
 import { audit } from "@/lib/audit";
+import { auth } from "@/lib/auth";
 import { requireSession } from "@/lib/authz";
 import { db } from "@/lib/db";
+import {
+  createEmailChangeToken,
+  deleteEmailChangeToken,
+} from "@/lib/email-change";
+import {
+  sendEmailChangeConfirmation,
+  sendEmailChangeNotice,
+} from "@/lib/email-change-mail";
+import { isSmtpConfigured } from "@/lib/integration-settings";
 import { createPasswordSetupToken } from "@/lib/password-setup-token";
+import { isSessionFresh } from "@/lib/session-freshness";
 import { anonymizeUserContent } from "@/lib/user-deletion";
 
 export interface ActionState {
   error?: string;
+  /** The error is fixed by signing in again; the form offers a sign-out button. */
+  reauth?: boolean;
   success?: string;
 }
 
@@ -63,6 +78,20 @@ export async function changeEmailAction(
     return { error: "Enter a valid email address." };
   }
 
+  // Read the live row: the session's copy of the email can lag by up to a
+  // minute (cookie cache) after a recent change.
+  const [self] = await db
+    .select({ email: user.email })
+    .from(user)
+    .where(eq(user.id, current.user.id))
+    .limit(1);
+  if (!self) {
+    return { error: "Account not found." };
+  }
+  if (self.email.toLowerCase() === newEmail) {
+    return { error: "That is already your email address." };
+  }
+
   const [existing] = await db
     .select({ id: user.id })
     .from(user)
@@ -73,23 +102,81 @@ export async function changeEmailAction(
     return { error: "That email is already in use." };
   }
 
+  // Never an immediate, unproven change: an unverified user's next magic-link
+  // sign-in makes Better Auth delete their password and linked accounts, so the
+  // new address must be proven (inbox link) or the user re-authenticated.
+  if (await isSmtpConfigured()) {
+    return requestEmailChangeConfirmation(
+      current.user.id,
+      self.email,
+      newEmail
+    );
+  }
+  return changeEmailWithPassword(
+    current.user.id,
+    self.email,
+    newEmail,
+    String(formData.get("currentPassword") ?? "")
+  );
+}
+
+/** No SMTP means no inbox to prove, so the user proves who they are instead.
+ * The check is Better Auth's own `verifyPassword` (server-only endpoint, reads
+ * the session from the request headers and verifies against the user's
+ * `credential` account) — no password handling of our own. */
+async function changeEmailWithPassword(
+  userId: string,
+  oldEmail: string,
+  newEmail: string,
+  password: string
+): Promise<ActionState> {
+  const [credential] = await db
+    .select({ id: account.id })
+    .from(account)
+    .where(
+      and(eq(account.userId, userId), eq(account.providerId, "credential"))
+    )
+    .limit(1);
+  if (!credential) {
+    return {
+      error:
+        "Your account has no password, so your email can't be changed here. Set a password first (Password section below), or ask an admin to change it.",
+    };
+  }
+  if (!password) {
+    return { error: "Enter your current password to change your email." };
+  }
+
+  try {
+    await auth.api.verifyPassword({
+      headers: await headers(),
+      body: { password },
+    });
+  } catch (error) {
+    if (error instanceof APIError) {
+      return {
+        error:
+          error.status === "BAD_REQUEST"
+            ? "Incorrect password."
+            : "We couldn't verify your password. Sign out, sign back in, and try again.",
+      };
+    }
+    throw error;
+  }
+
   await db
     .update(user)
-    .set({
-      email: newEmail,
-      emailVerified: false,
-      updatedAt: new Date(),
-    })
-    .where(eq(user.id, current.user.id));
+    .set({ email: newEmail, emailVerified: true, updatedAt: new Date() })
+    .where(eq(user.id, userId));
 
   await audit({
-    action: "profile.email_updated",
-    actorEmail: current.user.email,
-    actorId: current.user.id,
-    description: "Updated account email",
-    entityId: current.user.id,
+    action: "profile.email_changed",
+    actorEmail: oldEmail,
+    actorId: userId,
+    description: "Changed account email after confirming the password",
+    entityId: userId,
     entityType: "user",
-    metadata: { newEmail, oldEmail: current.user.email },
+    metadata: { newEmail, oldEmail, via: "password" },
   });
 
   revalidatePath("/dashboard");
@@ -97,11 +184,81 @@ export async function changeEmailAction(
   return { success: "Email updated. Use the new email for future sign-ins." };
 }
 
+async function requestEmailChangeConfirmation(
+  userId: string,
+  oldEmail: string,
+  newEmail: string
+): Promise<ActionState> {
+  const token = await createEmailChangeToken(userId, newEmail);
+  try {
+    await sendEmailChangeConfirmation(newEmail, token);
+  } catch (error) {
+    console.error("[email-change] could not queue the confirmation", error);
+    await deleteEmailChangeToken(token);
+    return {
+      error: "We couldn't send the confirmation email. Try again in a moment.",
+    };
+  }
+  try {
+    await sendEmailChangeNotice(oldEmail, newEmail, "requested");
+  } catch (error) {
+    console.error("[email-change] could not queue the request notice", error);
+  }
+
+  await audit({
+    action: "profile.email_change_requested",
+    actorEmail: oldEmail,
+    actorId: userId,
+    description: "Requested an account email change",
+    entityId: userId,
+    entityType: "user",
+    metadata: { newEmail, oldEmail },
+  });
+
+  return {
+    success: `Check the inbox of ${newEmail} for a confirmation link. Your email changes once you open it; the link expires in 24 hours.`,
+  };
+}
+
 /** For a user with no `credential` account yet (magic link or Google only):
  * mints a password-setup token and sends them into Better Auth's reset-password
- * flow. No email round-trip — they're already authenticated, so redirect. */
-export async function requestPasswordSetupAction(): Promise<never> {
+ * flow. No email round-trip — they're already authenticated, so redirect.
+ *
+ * That makes the session the only proof of identity, so it is held to two
+ * rules: the account must not already have a password (this is not a way to
+ * replace one), and the session must be fresh — a cookie that has been sitting
+ * on an old laptop must not be able to add a password the thief then knows. */
+export async function requestPasswordSetupAction(
+  _state: ActionState,
+  _formData: FormData
+): Promise<ActionState> {
   const session = await requireSession();
+
+  const [credential] = await db
+    .select({ id: account.id })
+    .from(account)
+    .where(
+      and(
+        eq(account.userId, session.user.id),
+        eq(account.providerId, "credential")
+      )
+    )
+    .limit(1);
+  if (credential) {
+    return {
+      error:
+        "Your account already has a password. Use Change password instead.",
+    };
+  }
+
+  if (!(await isSessionFresh(session.session.createdAt))) {
+    return {
+      error:
+        "For your security, sign in again before setting a password. Sign out, sign back in, then return here.",
+      reauth: true,
+    };
+  }
+
   const token = await createPasswordSetupToken(session.user.id);
   redirect(`/reset-password?token=${token}`);
 }

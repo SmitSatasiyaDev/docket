@@ -139,7 +139,18 @@ Built with react-email. Templates live in `lib/email/templates/`.
 | Ticket closed | `lib/email/templates/ticket-closed.tsx` |
 | My tickets list | `lib/email/templates/my-tickets-list.tsx` |
 
-Each template exports an async function that accepts typed props and returns `{ html, text }`. Before building its hardcoded output, every one of these 4 functions first checks for an admin-saved custom template (see [Customizing Email Templates](#customizing-email-templates) below) and returns that instead if one exists.
+**Account emails** (to agents/admins; fixed designs, **not** admin-editable and not gated by the ticket-email toggle, so they always send):
+
+| Email | Recipient | File | Sent when |
+|-------|-----------|------|-----------|
+| Sign-in link | The agent | `lib/email/templates/magic-link.ts` | Magic-link sign-in requested |
+| Password reset | The agent | `lib/email/templates/reset-password.ts` | Forgot-password requested |
+| Confirm new email | The **new** address | `lib/email/templates/email-change-confirm.ts` | An agent asks to change their email and SMTP is configured. Carries the single-use `/confirm-email?token=…` link, valid 24 hours |
+| Email change notice | The **old** address | `lib/email/templates/email-change-notice.ts` | "A change to X was requested" when the request is made, and "your email was changed to X" when it is confirmed. No link; tells the owner to contact an admin if it was not them |
+
+See [authentication.md](./authentication.md#changing-your-email-profile) for the flow. Sent through the same `enqueueEmail()` helper and outbox as everything else.
+
+Each template exports an async function that accepts typed props and returns `{ html, text }`. Before building its hardcoded output, every one of the 4 customer-facing functions in the first table first checks for an admin-saved custom template (see [Customizing Email Templates](#customizing-email-templates) below) and returns that instead if one exists.
 
 ### Template Props
 

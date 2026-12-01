@@ -48,7 +48,7 @@ Edit `.env` and set at minimum:
 
 | Variable | Required | Notes |
 |---|---|---|
-| `APP_SECRET` | Yes | Random string, **32+ characters**. Generate with `openssl rand -hex 32`. |
+| `APP_SECRET` | Yes | Random string, **32+ characters**. Generate with `openssl rand -hex 32`. Docket refuses to start with the sample value from `.env.example`. See [authentication.md](./authentication.md#appsecret). |
 | `NEXT_PUBLIC_APP_URL` | Yes | The public URL this instance will be reached at, e.g. `https://support.yourco.com`. No trailing slash. |
 | `DATABASE_URL` | Only for Option B | Already pre-filled to match the bundled Postgres for Option A — leave as-is. |
 

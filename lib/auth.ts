@@ -47,6 +47,11 @@ export const auth = betterAuth({
     // must work as a zero-dependency bootstrap path (see scripts/create-admin.ts).
     requireEmailVerification: false,
     minPasswordLength: 8,
+    // A reset (emailed link, or the profile "Set a password" flow) ends every
+    // session of that user, so a thief holding an old cookie is signed out when
+    // the owner resets the password. The reset page signs the user straight back
+    // in with the new password, so they stay signed in on that device.
+    revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => {
       const { html, text } = await resetPasswordTemplate({
         email: user.email,

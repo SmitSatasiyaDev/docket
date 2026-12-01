@@ -51,6 +51,7 @@ function createTestAuth(onMagicLink?: (token: string) => void) {
       enabled: true,
       requireEmailVerification: false,
       minPasswordLength: 8,
+      revokeSessionsOnPasswordReset: true,
     },
     plugins: plugins(onMagicLink),
     session: { cookieCache: { enabled: true, maxAge: 60 } },
@@ -147,10 +148,11 @@ describe("magic-link sign-in for a user whose email is unverified", () => {
 
   async function signInWithMagicLink(
     auth: ReturnType<typeof createTestAuth>,
-    tokens: string[]
+    tokens: string[],
+    email = "staff@example.com"
   ) {
     await auth.api.signInMagicLink({
-      body: { email: "staff@example.com" },
+      body: { email },
       headers: new Headers(),
     });
     return auth.api.magicLinkVerify({
@@ -183,6 +185,29 @@ describe("magic-link sign-in for a user whose email is unverified", () => {
     expect(await ctx.internalAdapter.findAccounts(user.id)).toHaveLength(1);
     expect(await ctx.internalAdapter.findSession(session.token)).not.toBeNull();
   });
+
+  // Why the profile email change must leave email_verified = true: the only
+  // thing separating "keeps their password" from "loses it" is that flag. This
+  // writes the same row the confirm step and the password-confirmed path write
+  // (new address, verified), then signs in by magic link at the new address.
+  it("keeps the password and sessions of a user whose email was changed and left verified", async () => {
+    const tokens: string[] = [];
+    const auth = createTestAuth((t) => tokens.push(t));
+    const { ctx, user, session } = await seedUser(auth, true);
+    await ctx.internalAdapter.updateUser(user.id, {
+      email: "moved@example.com",
+      emailVerified: true,
+    });
+
+    await signInWithMagicLink(auth, tokens, "moved@example.com");
+
+    const accounts = await ctx.internalAdapter.findAccounts(user.id);
+    expect(accounts.map((a) => a.providerId)).toEqual(["credential"]);
+    expect(await ctx.internalAdapter.findSession(session.token)).not.toBeNull();
+    expect(
+      (await ctx.internalAdapter.findUserById(user.id))?.emailVerified
+    ).toBe(true);
+  });
 });
 
 describe("password-setup token (lib/password-setup-token.ts)", () => {
@@ -209,6 +234,44 @@ describe("password-setup token (lib/password-setup-token.ts)", () => {
 
     expect(
       await ctx.internalAdapter.findCredentialAccount(user.id)
+    ).not.toBeNull();
+  });
+
+  // What the reset-password page does in sequence: POST /reset-password, then
+  // sign in with the new password so the user lands signed in.
+  it("ends every existing session on reset, and the user can sign straight back in", async () => {
+    const auth = createTestAuth();
+    const ctx = await auth.$context;
+    const created = await auth.api.signUpEmail({
+      body: {
+        email: "reset@example.com",
+        name: "Reset",
+        password: "old-password-123",
+      },
+    });
+    const otherDevice = await ctx.internalAdapter.createSession(
+      created.user.id
+    );
+    const thisDevice = await ctx.internalAdapter.createSession(created.user.id);
+    await ctx.internalAdapter.createVerificationValue({
+      identifier: "reset-password:reset-token",
+      value: created.user.id,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+
+    await auth.api.resetPassword({
+      body: { newPassword: "new-password-456", token: "reset-token" },
+      headers: new Headers(),
+    });
+
+    expect(await ctx.internalAdapter.findSession(otherDevice.token)).toBeNull();
+    expect(await ctx.internalAdapter.findSession(thisDevice.token)).toBeNull();
+    const signedIn = await auth.api.signInEmail({
+      body: { email: "reset@example.com", password: "new-password-456" },
+    });
+    expect(signedIn.token).toBeTruthy();
+    expect(
+      await ctx.internalAdapter.findSession(signedIn.token)
     ).not.toBeNull();
   });
 });

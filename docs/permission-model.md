@@ -94,7 +94,7 @@ Better Auth's admin plugin only blocks a banned user from creating a **new** ses
 |-------|---------------------------|
 | `getTicketAgent()` (`lib/tickets/agent-session.ts`: ticket merge, split, links) | `null`, so the route returns its usual `401` |
 | Inline checks in `app/api/tickets/**` (ticket `GET`/`PATCH`/`DELETE`, `draft`, `drafts`, `custom-fields`, `tags`, `attachments`, `bulk`, `table-columns`) and `app/api/tags` | `401 { error: "Unauthorized." }` |
-| `requireSession()` (`lib/authz.ts`, profile page and `app/actions/profile.ts`) | redirect to `/login`, as for no session |
+| `requireSession()` (`lib/authz.ts`, profile page and `app/actions/profile.ts`) | redirect to `/login`, as for no session. Within it, sensitive actions need more than a session: changing the email needs the new inbox (or the current password without SMTP), and setting a first password needs a session under 24 hours old — see `docs/authentication.md` |
 | `POST /api/pusher/auth` | treated as a non-agent: `403` for `private-tickets` and `private-user-*`; ticket channels only with a valid customer token |
 
 Routes that serve both agents and customers (`PATCH /api/tickets/[id]/close` and `reopen`, `POST /api/tickets/[id]/comments`, and the ticket channels of `/api/pusher/auth`) keep their customer-token flow unchanged. Only the agent-session branch gained the check, so a banned agent no longer qualifies as an agent: with no token they get the `401` (or `403` for Pusher) a non-agent gets, and with a valid customer token they are handled as that customer, exactly as any anonymous visitor holding the token would be.

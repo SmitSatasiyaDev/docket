@@ -4,6 +4,7 @@
 // is visible in your terminal rather than buried in a detached container.
 import { execSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { checkAppSecret } from "@/lib/app-secret";
 
 if (existsSync(".env")) {
   process.loadEnvFile();
@@ -22,6 +23,15 @@ if (missing.length > 0) {
     `\n✗ Missing required environment variables: ${missing.join(", ")}\n` +
       "  Copy .env.example to .env and fill these in (APP_SECRET must be at least 32 characters)."
   );
+  process.exit(1);
+}
+
+// Same rule lib/env.ts enforces at startup, applied before any migration runs,
+// so a sample secret from .env.example fails here instead of at the seed step.
+try {
+  checkAppSecret(process.env.APP_SECRET ?? "", { buildPhase: false });
+} catch (error) {
+  console.error(`\n✗ ${error instanceof Error ? error.message : error}`);
   process.exit(1);
 }
 

@@ -107,6 +107,30 @@ Google's toggle only controls whether the *configured* provider is offered — t
 - `requireEmailVerification` is off — self-hosted installs may not have SMTP configured, so password sign-in must not depend on receiving an email.
 - **Self-service reset:** `/forgot-password` → email + Better Auth's `sendResetPassword` (`lib/auth.ts`) sends a link via `resetPasswordTemplate` → `/reset-password?token=...` sets a new password. Same generic-success-message anti-enumeration pattern as magic link. Reset link expires in **1 hour**, single-use (Better Auth's `verification` table). Blocked entirely (`403`) if `passwordLoginEnabled` is off — there's nothing to reset into.
 - **Admin-initiated reset:** an admin can directly set a new password for any user from **`/admin/users`** ("Reset Password") — no old password required, no email sent. Backed by Better Auth's admin plugin (`auth.api.setUserPassword`, `PATCH /api/users/[id]` with `{ password }`). Hidden when `passwordLoginEnabled` is off (nothing to reset into). Logged via `user.password_set_by_admin` in the audit log.
+- **Sessions end on reset.** `emailAndPassword.revokeSessionsOnPasswordReset` is on in `lib/auth.ts`, so a completed reset (emailed link, or the profile "Set a password" flow below) deletes **every** session of that user. The reset page (`app/(auth)/_components/reset-password-form.tsx`) then signs the user straight back in with the password they just chose, so on the device where they did it they land on `/post-auth` signed in with a brand-new session; every other device is signed out. If that automatic sign-in fails (for example the token had already been consumed), they are sent to `/login?passwordReset=1`, which shows a "password updated, sign in" notice.
+- **Admin-set passwords end sessions too.** `PATCH /api/users/[id]` with `{ password }` deletes the target user's sessions after Better Auth's `setUserPassword` succeeds (that call rewrites the hash but leaves sessions alive). If the admin sets their **own** password, the session they are using is kept and their others are deleted.
+
+### Changing Your Email (Profile)
+
+`/dashboard/profile` → **Email Address** (`changeEmailAction` in `app/actions/profile.ts`). The address is never changed on the strength of the session alone, and the change never leaves `email_verified = false`. Which proof is used depends on whether SMTP can send mail (`isSmtpConfigured()` in `lib/integration-settings.ts`, the same check the rest of the app uses):
+
+**SMTP configured — confirm from the new inbox.**
+
+1. The action validates the address, checks no other user has it, then creates a single-use token (`lib/email-change.ts`). The email does **not** change yet and the user is told to check the new inbox.
+2. The token is 32 random bytes (base64url). It is stored in Better Auth's `verification` table as `identifier = change-email:<sha256(token)>`, `value = {"userId","newEmail"}`, expiring in **24 hours**. Only the SHA-256 is stored, so the raw token exists only in the emailed link. A new request deletes the user's earlier pending request.
+3. Two emails are queued through `enqueueEmail`: a confirmation link `/confirm-email?token=…` to the **new** address (`lib/email/templates/email-change-confirm.ts`), and a short "an email change to X was requested" notice, with no link, to the **old** address (`email-change-notice.ts`). Both are fixed designs, not admin-editable templates, like the magic-link and reset emails. Audit: `profile.email_change_requested`.
+4. `/confirm-email` (`app/(auth)/confirm-email/page.tsx`, in the unauthenticated `(auth)` group because the link may be opened where nobody is signed in) shows the new address and a **Confirm email change** button. Opening the page only *reads* the token — mail scanners prefetch links — and the button submits a POST server action (`confirmEmailChangeAction`).
+5. The action claims the token by deleting it (so two clicks cannot both win), checks the expiry, re-checks that no other account now uses the address, and sets `user.email` with `email_verified = true`, in one transaction. It audits `profile.email_changed` and queues a "your email was changed" notice to the old address. An unknown, used or expired token shows "This link has expired or has already been used."
+6. **Sessions are left alone.** The person did not change, only the address; the confirm step has no session to compare against anyway.
+
+**SMTP not configured — current password.** There is no inbox to prove, so the form shows a **Current password** field and the action verifies it with Better Auth's server-only `auth.api.verifyPassword` (reads the session from the request headers, checks the user's `credential` account). A wrong password is rejected. On success the email changes immediately with `email_verified = true` and `profile.email_changed` is audited. A user with no `credential` account (magic link / Google only) is told to set a password first or ask an admin to change the address.
+
+### Setting a First Password (Profile)
+
+A user with no `credential` account (magic link or Google only) can press **Set a password** on the profile page. `requestPasswordSetupAction` mints a token in Better Auth's reset-password format (`lib/password-setup-token.ts`) and redirects to `/reset-password?token=…`. Because that makes the session the only proof of identity, the server refuses unless:
+
+- the account has **no** `credential` account yet (otherwise it is not a way to replace a password — use **Change password**), and
+- the session is **fresh**: created within Better Auth's `session.freshAge` (not set in `lib/auth.ts`, so its default of **24 hours**; read from `auth.$context` by `lib/session-freshness.ts`). A stale session gets no token. The card says to sign in again and offers a **Sign out and sign in again** button.
 
 ### Adding a New Agent/Admin
 
@@ -123,13 +147,14 @@ An admin can add a new agent/admin from **`/admin/users`** ("Add User") instead 
 - Single-use — invalidated immediately after the session is created.
 - If a new link is requested while a previous one is valid, the old link is invalidated.
 - Rate limited: max **5 requests** per email per 15 minutes (Better Auth built-in).
-- **Unverified accounts are reset on sign-in.** If the user a magic link resolves to has `email_verified = false`, Better Auth (1.6.22 and later) deletes every `account` row of that user (the password and any Google link), deletes all their sessions, and only then sets `email_verified = true` and signs them in. A magic link proves control of the mailbox, so nothing created before that proof is trusted. Accounts Docket creates itself (setup wizard, `pnpm create:admin`, the Zammad user migration, **Add User**) are written with `email_verified = true`; `changeEmailAction` sets it back to `false`, so a user who changed their email and then signs in by magic link must set a password again.
+- **Unverified accounts are reset on sign-in.** If the user a magic link resolves to has `email_verified = false`, Better Auth (1.6.22 and later) deletes every `account` row of that user (the password and any Google link), deletes all their sessions, and only then sets `email_verified = true` and signs them in. A magic link proves control of the mailbox, so nothing created before that proof is trusted. Accounts Docket creates itself (setup wizard, `pnpm create:admin`, the Zammad user migration, **Add User**) are written with `email_verified = true`. The profile email change (see [Changing Your Email](#changing-your-email-profile)) also always leaves `email_verified = true`: a change that cleared it would make the user's next magic-link sign-in delete their password and Google link. `tests/better-auth-integration.test.ts` runs the real library to pin both halves of this.
 
 ### Session Rules
 
 - Database-backed sessions (stored in `session` table).
 - Default TTL: **7 days** with sliding expiry — TTL resets on each authenticated request.
 - A deactivated user's sessions are revoked immediately by the Better Auth Admin Plugin.
+- A password reset (self-service or profile setup) and an admin-set password also end the user's sessions — see [Password Rules](#password-rules). Because of the 60-second cookie cache below, a revoked session can still be served for up to a minute.
 - 60-second cookie cache (`session.cookieCache` in `lib/auth.ts`) to skip a DB round-trip on most requests — trusts a signed cookie blob for up to 60s without re-checking the DB. Sign-out (`app/actions/auth.ts`) calls `auth.api.signOut()` directly from a Server Action rather than through the HTTP route, which needs Better Auth's `nextCookies()` plugin (last in the `plugins` array in `lib/auth.ts`) to actually forward the resulting cookie-clearing headers to the browser — without it, the DB session is deleted correctly but the browser keeps a still-valid cache cookie for up to 60s, so the user appears to stay signed in until it expires on its own.
 
 ---
@@ -276,6 +301,20 @@ platform_settings (db/schema/settings.ts — not a Better Auth table)
 | Locking out all sign-in | The settings API and UI both refuse to disable the last remaining enabled method |
 | Reset link abuse | Rate limited like magic link; single-use; 1-hour expiry; same generic response whether or not the email exists |
 | Password-setup link guessing | Token minted the same unguessable way as customer ticket tokens (`createId()`, cuid2) — see `lib/password-setup-token.ts` |
+| Account takeover through a stolen session cookie | The cookie alone cannot add a password (**Set a password** needs no existing password *and* a session under 24 h old), cannot change the email (needs the new inbox, or the current password when SMTP is off), and a password reset or admin-set password ends all sessions |
+| Email-change confirmation link abuse | Token is 256-bit random, stored only as a SHA-256 hash, single-use (claimed by deletion in a transaction), expires in 24 h, spent only by a POST (never by the page's GET, which mail scanners prefetch), and the old address is notified |
+| Weak or published `APP_SECRET` | `lib/env.ts` refuses to load (so the web server, worker and scripts all stop) with a secret published in this repository, and logs a warning under 32 characters — see [APP_SECRET](#appsecret) |
+
+### APP_SECRET
+
+`APP_SECRET` signs customer ticket and my-tickets links and is the key (via `lib/crypto.ts`) that encrypts stored integration secrets (SMTP password, OAuth and Pusher secrets, webhook secrets). Better Auth also uses it as its signing secret.
+
+- Generate one with `openssl rand -base64 36`; **32 or more random characters, unique per deployment**.
+- `lib/env.ts` calls `checkAppSecret()` (`lib/app-secret.ts`) on load, and `instrumentation.ts` loads it at server start:
+  - **Throws** if the value is one this repository publishes: `replace-with-at-least-32-random-characters` (`.env.example`, `.env.docker.example`) or `build-time-placeholder-secret-not-used-at-runtime` (the Dockerfile's build stage). Every process that imports `lib/env.ts` is covered: the web server, the pg-boss worker, and the tsx scripts that touch the database.
+  - **Warns** (does not throw) if it is shorter than 32 characters.
+  - **Skips both** while `next build` runs (`NEXT_PHASE=phase-production-build`), because the Dockerfile builds with a placeholder on purpose. The Dockerfile's `ENV APP_SECRET=…` is in the `build` stage only; the `runner` stage starts from `base`, so the image has no secret at runtime and a deploy that forgets to set one fails env validation.
+- **Rotating `APP_SECRET`** signs everyone out, invalidates every existing my-tickets / ticket link, and makes encrypted integration secrets unreadable until they are re-entered in **Admin → Integrations**.
 
 ---
 

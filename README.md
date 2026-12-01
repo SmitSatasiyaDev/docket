@@ -175,7 +175,7 @@ curl -o .env https://raw.githubusercontent.com/stack256org/docket/main/.env.dock
 
 | Setting | What to put |
 |---------|-------------|
-| `APP_SECRET` | 32 or more random characters. `openssl rand -base64 36` generates one. |
+| `APP_SECRET` | 32 or more random characters. `openssl rand -base64 36` generates one. Do not leave the sample value from `.env.docker.example`: Docket refuses to start with it. |
 | `NEXT_PUBLIC_APP_URL` | The web address people will use, for example `https://support.yourco.com`. Keep `http://localhost:3000` while trying it out. |
 
 **3. Start it.**
@@ -273,7 +273,7 @@ The full annotated list is in [`.env.example`](.env.example) and
 | Variable | What it is |
 |----------|------------|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `APP_SECRET` | Random secret used to sign sessions. 32 characters minimum. |
+| `APP_SECRET` | Random secret used to sign sessions and customer links and to encrypt stored integration secrets. 32 characters minimum; Docket refuses to start with the sample value from `.env.example` and warns below 32. Changing it later signs everyone out, invalidates existing ticket links and makes saved integration secrets unreadable until re-entered. |
 | `NEXT_PUBLIC_APP_URL` | The public web address of your install, for example `https://support.yourco.com`. Every email link is built from it. |
 
 **Email (optional)**

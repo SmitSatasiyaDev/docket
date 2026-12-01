@@ -30,11 +30,20 @@ function ActionMessage({ state }: { state: ActionState }) {
   return null;
 }
 
+/** How an email change is proven: `confirm` = a link emailed to the new address
+ * (SMTP is configured); `password` = the current password (no SMTP, so no inbox
+ * to prove). */
+export type EmailChangeMode = "confirm" | "password";
+
 export function AccountIdentityForms({
   email,
+  emailChangeMode,
+  hasPassword,
   name,
 }: {
   email: string;
+  emailChangeMode: EmailChangeMode;
+  hasPassword: boolean;
   name: string;
 }) {
   const [nameState, nameAction, namePending] = useActionState(
@@ -63,12 +72,21 @@ export function AccountIdentityForms({
   const [savedEmail, setSavedEmail] = useState(email);
   // biome-ignore lint/correctness/useExhaustiveDependencies: same as above, keyed on emailState.
   useEffect(() => {
-    if (emailState.success) {
+    if (!emailState.success) {
+      return;
+    }
+    if (emailChangeMode === "password") {
       setSavedEmail(emailValue);
+    } else {
+      // A confirmation link was sent; the address has NOT changed yet, so put
+      // the field back to the current email instead of showing the new one.
+      setEmailValue(savedEmail);
     }
   }, [emailState]);
   const emailChanged =
     emailValue.trim().toLowerCase() !== savedEmail.trim().toLowerCase();
+  const needsPasswordButHasNone =
+    emailChangeMode === "password" && !hasPassword;
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -110,7 +128,10 @@ export function AccountIdentityForms({
             Email Address
           </h2>
           <p className="text-xs text-base-content-muted mt-0.5">
-            Password and magic-link sign-in both use this address.
+            Password and magic-link sign-in both use this address.{" "}
+            {emailChangeMode === "confirm"
+              ? "We email a confirmation link to the new address, and your email changes once you open it."
+              : "Enter your current password to confirm the change."}
           </p>
         </div>
         <form action={emailAction} className="space-y-3">
@@ -127,12 +148,41 @@ export function AccountIdentityForms({
               value={emailValue}
             />
           </label>
+          {emailChangeMode === "password" &&
+            (hasPassword ? (
+              <label className="block" htmlFor="emailCurrentPassword">
+                <span className="mb-1.5 block text-xs font-medium text-base-content-muted">
+                  Current password
+                </span>
+                <Input
+                  autoComplete="current-password"
+                  id="emailCurrentPassword"
+                  name="currentPassword"
+                  required
+                  type="password"
+                />
+              </label>
+            ) : (
+              <p className="rounded-md bg-base-300 px-3 py-2 text-sm text-base-content">
+                This account has no password, so the email can&apos;t be changed
+                here. Set a password first, or ask an admin to change it.
+              </p>
+            ))}
           <ActionMessage state={emailState} />
           <Button
-            disabled={emailPending || !emailChanged || !emailValue.trim()}
+            disabled={
+              emailPending ||
+              !emailChanged ||
+              !emailValue.trim() ||
+              needsPasswordButHasNone
+            }
             type="submit"
           >
-            {emailPending ? "Saving…" : "Update email"}
+            {emailPending
+              ? "Saving…"
+              : emailChangeMode === "confirm"
+                ? "Send confirmation link"
+                : "Update email"}
           </Button>
         </form>
       </div>

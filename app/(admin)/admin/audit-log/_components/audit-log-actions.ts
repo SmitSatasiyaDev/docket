@@ -9,7 +9,10 @@ export const AUDIT_ACTIONS: { label: string; value: string }[] = [
   { label: "User Banned (Orbit)", value: "orbit.user_banned" },
   { label: "User Unbanned (Orbit)", value: "orbit.user_unbanned" },
   { label: "Name Updated", value: "profile.name_updated" },
+  // `email_updated` is the pre-confirmation slug; old rows keep it.
   { label: "Email Updated", value: "profile.email_updated" },
+  { label: "Email Change Requested", value: "profile.email_change_requested" },
+  { label: "Email Changed", value: "profile.email_changed" },
   { label: "Session Revoked", value: "profile.session_revoked" },
   { label: "Other Sessions Revoked", value: "profile.other_sessions_revoked" },
   { label: "Account Deleted", value: "profile.account_deleted" },

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkAppSecret } from "@/lib/app-secret";
 
 const optionalString = z.preprocess(
   (value) => (value === "" ? undefined : value),
@@ -73,6 +74,14 @@ if (!parsed.success) {
   console.error("Invalid environment variables:", parsed.error.issues);
   throw new Error("Invalid environment variables");
 }
+
+// Everything that loads this module (web server, worker, tsx scripts) gets the
+// same check. `next build` is exempt: the Dockerfile builds with a placeholder
+// that never reaches the runner stage. NEXT_PHASE is set by Next for the build
+// and its workers.
+checkAppSecret(parsed.data.APP_SECRET, {
+  buildPhase: process.env.NEXT_PHASE === "phase-production-build",
+});
 
 // s3/r2's required bucket/account fields are NOT validated here: the driver and
 // its credentials can also come from the DB, which this eager env-only parse

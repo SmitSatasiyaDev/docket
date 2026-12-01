@@ -1,5 +1,15 @@
 import type { Instrumentation } from "next";
 
+// Validate the environment when the server boots, rather than on whichever
+// request first imports lib/env.ts, so a published-placeholder APP_SECRET stops
+// the server up front instead of failing every request. (`next build` is exempt
+// inside lib/env.ts itself.)
+export async function register() {
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    await import("@/lib/env");
+  }
+}
+
 function formatError(err: unknown): string {
   const lines: string[] = [];
   let current: unknown = err;
