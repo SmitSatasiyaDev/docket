@@ -14,7 +14,4 @@ allowBuilds:
   vue-demi: false
 minimumReleaseAgeExclude:
   - '@types/node@25.9.3'
-  - react-email@6.6.0
   - ultracite@7.8.3
-  - tsx@4.22.4
-  - concurrently@10.0.3

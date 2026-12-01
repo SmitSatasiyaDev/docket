@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  htmlToRichTextJson,
   isRichTextEmpty,
+  richTextToHtml,
   richTextToPlainText,
   textToRichTextJson,
 } from "@/lib/rich-text";
@@ -119,5 +121,100 @@ describe("textToRichTextJson", () => {
       textToRichTextJson("<script>alert(1)</script>")
     );
     expect(out).toBe("<script>alert(1)</script>");
+  });
+});
+
+// These run the real @tiptap/html (and its happy-dom parser) rather than a
+// stub, so a Tiptap upgrade that changes how stored JSON renders, or that
+// loosens the HTML sandbox, fails here.
+describe("richTextToHtml", () => {
+  const linkDoc = JSON.stringify({
+    type: "doc",
+    content: [
+      {
+        type: "paragraph",
+        content: [
+          { type: "text", text: "bold", marks: [{ type: "bold" }] },
+          { type: "text", text: " and " },
+          {
+            type: "text",
+            text: "a link",
+            marks: [{ type: "link", attrs: { href: "https://example.com/x" } }],
+          },
+        ],
+      },
+    ],
+  });
+
+  it("renders stored Tiptap JSON with our schema's tags and link attributes", () => {
+    const html = richTextToHtml(linkDoc);
+    expect(html).toContain("<strong>bold</strong>");
+    expect(html).toContain('href="https://example.com/x"');
+    expect(html).toContain('rel="noopener noreferrer nofollow"');
+    expect(html).toContain('target="_blank"');
+  });
+
+  it("escapes legacy plain text instead of treating it as markup", () => {
+    expect(richTextToHtml("a <b>x</b> & y\nz")).toBe(
+      "<p>a &lt;b&gt;x&lt;/b&gt; &amp; y<br>z</p>"
+    );
+  });
+
+  it("falls back to escaped plain text when the JSON is malformed", () => {
+    expect(richTextToHtml('{"type":"doc"')).toBe(
+      "<p>{&quot;type&quot;:&quot;doc&quot;</p>"
+    );
+  });
+});
+
+describe("htmlToRichTextJson", () => {
+  it("keeps formatting that the editor schema knows", () => {
+    const parsed = JSON.parse(
+      htmlToRichTextJson(
+        "<p>Hi <strong>there</strong></p><ul><li>one</li></ul>"
+      )
+    );
+    expect(parsed.type).toBe("doc");
+    expect(JSON.stringify(parsed)).toContain('"type":"bold"');
+    expect(JSON.stringify(parsed)).toContain('"type":"bulletList"');
+    expect(richTextToPlainText(JSON.stringify(parsed))).toBe("Hi there\none");
+  });
+
+  it("drops scripts, event handlers and unknown elements", () => {
+    const stored = htmlToRichTextJson(
+      '<p onclick="alert(1)">safe</p><script>alert(2)</script><img src=x onerror="alert(3)"><iframe src="https://evil.example"></iframe>'
+    );
+    expect(stored).not.toContain("onclick");
+    expect(stored).not.toContain("onerror");
+    expect(stored).not.toContain("iframe");
+    expect(stored).not.toContain("<script");
+    expect(richTextToPlainText(stored)).toContain("safe");
+  });
+
+  it("does not store javascript: links", () => {
+    const stored = htmlToRichTextJson(
+      '<p><a href="javascript:alert(1)">click</a></p>'
+    );
+    expect(stored).not.toContain("javascript:");
+    expect(richTextToPlainText(stored)).toBe("click");
+  });
+
+  it("does not execute scripts while parsing", () => {
+    // happy-dom's JavaScript evaluation must stay disabled inside
+    // generateJSON, or this would set the global.
+    const g = globalThis as { __tiptapPwned?: boolean };
+    g.__tiptapPwned = false;
+    htmlToRichTextJson(
+      "<p>x</p><script>globalThis.__tiptapPwned = true</script>"
+    );
+    expect(g.__tiptapPwned).toBe(false);
+  });
+
+  it("round-trips through richTextToHtml without changing the text", () => {
+    const html = richTextToHtml(
+      htmlToRichTextJson("<p>one</p><blockquote><p>two</p></blockquote>")
+    );
+    expect(html).toContain("<blockquote>");
+    expect(richTextToPlainText(htmlToRichTextJson(html))).toBe("one\ntwo");
   });
 });
