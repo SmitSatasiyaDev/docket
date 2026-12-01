@@ -397,7 +397,7 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
           responses: {
             "200": {
               description:
-                "The raw file bytes, with `Content-Type` set to the attachment's stored MIME type and `Content-Disposition: attachment`.",
+                "The raw file bytes, with `Content-Type` set to the attachment's stored MIME type and `Content-Disposition: attachment` (a non-ASCII filename is sent as an ASCII `filename` fallback plus `filename*=UTF-8''…`).",
               content: {
                 "application/octet-stream": {
                   schema: { type: "string", format: "binary" },
@@ -407,7 +407,7 @@ export function buildOpenApiSpec(baseUrl: string): Record<string, unknown> {
             "401": { $ref: "#/components/responses/Unauthorized" },
             "404": {
               description:
-                "The attachment doesn't exist, doesn't belong to that ticket, or the underlying file is missing from storage.",
+                "The attachment doesn't exist, or the underlying file is missing from storage. The ticket id in the path is not checked against the attachment (see the endpoint description).",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },

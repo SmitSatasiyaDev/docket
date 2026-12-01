@@ -61,7 +61,7 @@ needed for existing installs.
 | Piece | File |
 |-------|------|
 | Server publish helpers | `lib/realtime.ts` (`publishTicketCreated`, `publishTicketCommentCreated`, `isRealtimeConfigured`, `authorizeChannel`) |
-| Channel auth endpoint | `app/api/pusher/auth/route.ts` — **not** covered by the middleware matcher (`proxy.ts`), because it must serve both agent/admin (session) and customer (token, no session) callers. Does its own branching auth check — see Security below. |
+| Channel auth endpoint | `app/api/pusher/auth/route.ts` — **not** covered by the proxy matcher (`proxy.ts`), because it must serve both agent/admin (session) and customer (token, no session) callers. Does its own branching auth check — see Security below. |
 | Agent client | `lib/pusher-browser.ts`'s `getPusherClient()` — session-authenticated, cached singleton per tab |
 | Customer client | `lib/pusher-browser.ts`'s `getPusherClientForCustomer(token)` — token-authenticated, a fresh (uncached) client per mount, since a customer can navigate between sibling tickets each with a different token |
 | Agent list subscriber | `components/agent/tickets-list-realtime.tsx`, mounted in `app/(agent)/tickets/page.tsx` |
@@ -103,7 +103,10 @@ notification in this codebase (`lib/push.ts`, `lib/notifications.ts`).
   extra `channelAuthorization` param by `getPusherClientForCustomer`) that
   matches that exact ticket's `customerToken` in the database. A customer
   can only ever subscribe to their own ticket's channel — the token is
-  checked against that specific `{id}`, not accepted for any ticket.
+  checked against that specific `{id}`, not accepted for any ticket. The
+  ticket id and token are matched together in one database query (like the
+  other customer routes), so "no such ticket" and "wrong token" are the same
+  `403`, and the stored token is never read back into the app.
 
 This mirrors the same "check the explicit customer token, don't just trust
 whatever session cookie happens to be on the request" principle used by

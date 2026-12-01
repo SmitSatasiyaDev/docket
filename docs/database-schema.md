@@ -56,6 +56,8 @@ session
 ├── impersonated_by   text
 ├── created_at        timestamp with time zone NOT NULL DEFAULT NOW()
 └── updated_at        timestamp with time zone NOT NULL DEFAULT NOW()
+
+Indexes: `session_user_id_idx` on `user_id`
 ```
 
 ### `account` (managed by Better Auth)
@@ -71,6 +73,8 @@ account
 ├── ...               (standard Better Auth fields)
 ├── created_at        timestamp with time zone NOT NULL DEFAULT NOW()
 └── updated_at        timestamp with time zone NOT NULL DEFAULT NOW()
+
+Indexes: `account_user_id_idx` on `user_id`
 ```
 
 ### `verification` (managed by Better Auth)
@@ -78,11 +82,13 @@ account
 ```
 verification
 ├── id                text PK
-├── identifier        text NOT NULL    ← email address
-├── value             text NOT NULL    ← hashed magic link token
+├── identifier        text NOT NULL    ← 'magic-link:<hash of token>' | 'reset-password:<token>' | 'change-email:<sha256 of token>'
+├── value             text NOT NULL    ← magic link: JSON { type, email, name }; reset-password: user id; change-email: JSON { userId, newEmail }
 ├── expires_at        timestamp with time zone NOT NULL
 ├── created_at        timestamp with time zone NOT NULL DEFAULT NOW()
 └── updated_at        timestamp with time zone NOT NULL DEFAULT NOW()
+
+Indexes: `verification_identifier_idx` on `identifier`
 ```
 
 ---

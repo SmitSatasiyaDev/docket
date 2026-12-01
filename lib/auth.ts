@@ -6,6 +6,7 @@ import { admin } from "better-auth/plugins/admin";
 import { magicLink } from "better-auth/plugins/magic-link";
 import * as schema from "@/db/schema";
 import { audit } from "@/lib/audit";
+import { AUTH_BACKGROUND_TASKS } from "@/lib/auth-background";
 import { enforceAuthPolicy } from "@/lib/auth-policy";
 import { authRateLimitStorage } from "@/lib/auth-rate-limit-storage";
 import { AUTH_ADVANCED_IP_OPTIONS } from "@/lib/client-ip";
@@ -94,6 +95,17 @@ export const auth = betterAuth({
       allowImpersonatingAdmins: false,
     }),
     magicLink({
+      // Only a hash of the token is written to `verification`, so a database
+      // read or backup does not yield a working sign-in link. Deliberately a
+      // plugin option, not the global `verification.storeIdentifier`: the
+      // reset-password and email-change tokens are written and looked up as
+      // raw identifiers by lib/password-setup-token.ts,
+      // app/actions/reset-password.ts and lib/email-change.ts. Nothing in
+      // Docket reads magic-link rows itself.
+      storeToken: "hashed",
+      // Unlike sendResetPassword, this needs no background task: the plugin
+      // never looks the user up and calls this for every address, known or
+      // not, so response time does not reveal who has an account.
       sendMagicLink: async ({ email, url }) => {
         const { html, text } = await magicLinkTemplate({
           email,
@@ -135,7 +147,12 @@ export const auth = betterAuth({
   // overwrites — never from the spoofable left-most X-Forwarded-For. Its
   // default rules are kept; the counters live in Postgres so they survive a
   // restart and are shared by every replica.
-  advanced: AUTH_ADVANCED_IP_OPTIONS,
+  // `backgroundTasks` makes the reset email (render, queue, audit) run after
+  // the response, so its time is not paid only when the account exists.
+  advanced: {
+    ...AUTH_ADVANCED_IP_OPTIONS,
+    backgroundTasks: AUTH_BACKGROUND_TASKS,
+  },
   rateLimit: { customStorage: authRateLimitStorage },
   hooks: {
     // Refuse HTTP sign-up, enforce the admin-configured sign-in method toggles

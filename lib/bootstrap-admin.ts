@@ -4,6 +4,13 @@ import { ADMIN_ROLE } from "@/config/platform";
 
 export class AdminCreationError extends Error {}
 
+/** Better Auth looks users up by lower-cased email, so a row stored with
+ * capitals could never be signed into. Every email these helpers read or write
+ * goes through here first. */
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 export interface CreateAdminInput {
   email: string;
   name: string;
@@ -22,10 +29,11 @@ export interface CreateAdminResult {
  * `create:admin` and `setup` scripts, never shelled out, so a password with
  * shell-special characters can't be mangled by argument quoting. */
 export async function createAdminUser({
-  email,
+  email: rawEmail,
   name,
   password,
 }: CreateAdminInput): Promise<CreateAdminResult> {
+  const email = normalizeEmail(rawEmail);
   if (password && password.length < 8) {
     throw new AdminCreationError("Password must be at least 8 characters.");
   }
@@ -79,4 +87,23 @@ export async function createAdminUser({
     .returning({ email: user.email, name: user.name });
 
   return { email: created.email, name: created.name, hasPassword: false };
+}
+
+/** Makes an existing user an admin — what `pnpm make:admin` runs. Returns
+ * null when no user has that email. */
+export async function promoteToAdmin(
+  rawEmail: string
+): Promise<{ email: string; role: string } | null> {
+  const [{ db }, { user }] = await Promise.all([
+    import("@/lib/db"),
+    import("@/db/schema"),
+  ]);
+
+  const [updated] = await db
+    .update(user)
+    .set({ role: ADMIN_ROLE, updatedAt: new Date() })
+    .where(eq(user.email, normalizeEmail(rawEmail)))
+    .returning({ email: user.email, role: user.role });
+
+  return updated ?? null;
 }

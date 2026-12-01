@@ -283,13 +283,13 @@ Logged today: user role changes/bans/deletes, ticket deletion (single and bulk),
 
 ## 6. Admin Access to Orbit Panel
 
-Admins also have access to the Better Auth Orbit panel at `/orbit`:
-- View all user sessions.
-- Impersonate any user (for debugging).
-- View email outbox (sent emails).
-- View job queue state (pg-boss).
+Admins also have access to the Orbit panel at `/orbit` (see `app/(orbit)/orbit`):
+- **Users** — switch a user between agent and admin, and ban or unban them (a ban also deletes their sessions).
+- **Email** — the email outbox (sent emails) and delivery events.
+- **Queues** — job queue state (pg-boss).
+- **Overview** — a summary of the above.
 
-This is provided by the scaffold — no custom implementation needed.
+Orbit has no session list and no impersonation. Better Auth's admin plugin offers both, but its HTTP endpoints are refused (see `docs/authentication.md` § 4) and nothing in the app calls them.
 
 ---
 

@@ -109,6 +109,8 @@ if (session.user.role !== 'admin') {
 }
 ```
 
+Every `/api/admin/*` handler, `GET` included, also calls `requireAdminFromRequest()` itself, on top of the proxy's admin-only rule for that prefix, so a handler stays safe if it is moved or the matcher changes (`tests/admin-api-guards.test.ts`). An agent therefore gets `403` from all of them, including `GET /api/admin/settings`, `categories`, `priorities`, `statuses`, `custom-fields`, `email-templates` and `integration-settings`. Agent-facing code does not fetch these: the agent layout receives the theme as props, and agents read ticket config through the public `GET /api/ticket-config` or server-side (`lib/ticket-config.ts`).
+
 ### Public API Routes (`app/api/v1/*`)
 
 A fourth identity type, alongside the three above — an external caller

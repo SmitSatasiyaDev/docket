@@ -3,12 +3,13 @@ import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { ADMIN_ROLE } from "@/config/platform";
-import { ticketActivity, tickets, ticketTags, user } from "@/db/schema";
+import { ticketActivity, tickets, ticketTags } from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getOrCreateTagId, normalizeTagName } from "@/lib/tags";
 import { getTicketPriorities, getTicketStatuses } from "@/lib/ticket-config";
+import { isAssignableAgent } from "@/lib/tickets/assignee";
 import { deleteTicketsWithMergedShells } from "@/lib/tickets/merge";
 
 const MAX_BULK_IDS = 200;
@@ -99,15 +100,9 @@ export async function PATCH(request: NextRequest) {
 
   if (body.action === "assign") {
     const agentId = body.value ?? null;
-    if (agentId) {
-      const [agent] = await db
-        .select({ id: user.id, role: user.role })
-        .from(user)
-        .where(eq(user.id, agentId))
-        .limit(1);
-      if (!agent || (agent.role !== "agent" && agent.role !== "admin")) {
-        return NextResponse.json({ error: "Invalid agent." }, { status: 400 });
-      }
+    // Same rule as PATCH /api/tickets/[id]: an existing, active agent or admin.
+    if (agentId && !(await isAssignableAgent(agentId))) {
+      return NextResponse.json({ error: "Invalid agent." }, { status: 400 });
     }
 
     await db

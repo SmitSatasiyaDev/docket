@@ -15,10 +15,17 @@ function slugify(label: string): string {
     .replace(/^_|_$/g, "");
 }
 
-// GET — agent/admin can read (middleware already enforced access) — the
-// agent ticket detail page and ticket-creation validation both need field
-// definitions, not just the admin manager.
-export async function GET(_request: NextRequest) {
+// GET — admin only. proxy.ts already restricts /api/admin/*; this check keeps
+// the handler safe if the route is ever moved or the matcher changes. The agent
+// ticket page and ticket-creation validation read field definitions
+// server-side (getCustomFields), not through this endpoint.
+export async function GET(request: NextRequest) {
+  try {
+    requireAdminFromRequest(request);
+  } catch (e) {
+    return e as Response;
+  }
+
   const fields = await getCustomFields();
   return NextResponse.json(fields);
 }

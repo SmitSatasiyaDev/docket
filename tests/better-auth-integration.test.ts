@@ -6,8 +6,9 @@ import { admin } from "better-auth/plugins/admin";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { drizzle } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import * as schema from "@/db/schema";
+import { AUTH_BACKGROUND_TASKS } from "@/lib/auth-background";
 import { enforceAuthPolicy } from "@/lib/auth-policy";
 
 // These tests run the real better-auth library (not a stub of its context), so a
@@ -30,6 +31,7 @@ function plugins(onMagicLink: (token: string) => void = () => undefined) {
       allowImpersonatingAdmins: false,
     }),
     magicLink({
+      storeToken: "hashed",
       sendMagicLink: ({ token }) => {
         onMagicLink(token);
       },
@@ -37,7 +39,10 @@ function plugins(onMagicLink: (token: string) => void = () => undefined) {
   ];
 }
 
-function createTestAuth(onMagicLink?: (token: string) => void) {
+function createTestAuth(
+  onMagicLink?: (token: string) => void,
+  getSettings: () => Promise<typeof ALL_ON> = async () => ALL_ON
+) {
   return betterAuth({
     database: memoryAdapter({
       user: [],
@@ -57,13 +62,9 @@ function createTestAuth(onMagicLink?: (token: string) => void) {
     session: { cookieCache: { enabled: true, maxAge: 60 } },
     hooks: {
       before: createAuthMiddleware((ctx) =>
-        enforceAuthPolicy(
-          ctx,
-          async () => ALL_ON,
-          async () => ({
-            allowed: true,
-          })
-        )
+        enforceAuthPolicy(ctx, getSettings, async () => ({
+          allowed: true,
+        }))
       ),
     },
   });
@@ -279,6 +280,289 @@ describe("password-setup token (lib/password-setup-token.ts)", () => {
     expect(
       await ctx.internalAdapter.findSession(signedIn.token)
     ).not.toBeNull();
+  });
+});
+
+describe("admin-plugin endpoints", () => {
+  const PASSWORD = "password-12345";
+
+  // An admin with a real session cookie, so a refusal can only come from the
+  // policy hook: without it these calls would succeed for an admin.
+  async function setUp() {
+    const auth = createTestAuth();
+    const ctx = await auth.$context;
+    const adminUser = await auth.api.signUpEmail({
+      body: { email: "admin@example.com", name: "Admin", password: PASSWORD },
+    });
+    await ctx.internalAdapter.updateUser(adminUser.user.id, { role: "admin" });
+    const target = await auth.api.signUpEmail({
+      body: { email: "agent@example.com", name: "Agent", password: PASSWORD },
+    });
+    const signedIn = await auth.api.signInEmail({
+      body: { email: "admin@example.com", password: PASSWORD },
+      returnHeaders: true,
+    });
+    const cookie = signedIn.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    return {
+      auth,
+      ctx,
+      cookie,
+      adminUser: adminUser.user,
+      target: target.user,
+    };
+  }
+
+  function adminHttp(
+    auth: ReturnType<typeof createTestAuth>,
+    cookie: string,
+    path: string,
+    body?: unknown
+  ) {
+    return auth.handler(
+      new Request(`${BASE_URL}/api/auth/admin/${path}`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: BASE_URL,
+          cookie,
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    );
+  }
+
+  it("refuses an admin session's set-role, remove-user and impersonate-user over HTTP", async () => {
+    const { auth, ctx, cookie, target } = await setUp();
+
+    const setRole = await adminHttp(auth, cookie, "set-role", {
+      userId: target.id,
+      role: "superuser",
+    });
+    const removeUser = await adminHttp(auth, cookie, "remove-user", {
+      userId: target.id,
+    });
+    const impersonate = await adminHttp(auth, cookie, "impersonate-user", {
+      userId: target.id,
+    });
+    const listUsers = await adminHttp(auth, cookie, "list-users");
+
+    expect([
+      setRole.status,
+      removeUser.status,
+      impersonate.status,
+      listUsers.status,
+    ]).toEqual([403, 403, 403, 403]);
+    const after = await ctx.internalAdapter.findUserById(target.id);
+    expect(after).not.toBeNull();
+    expect((after as { role?: string }).role).not.toBe("superuser");
+  });
+
+  it("still lets in-process auth.api.setUserPassword run with an admin session, as /api/users does", async () => {
+    const { auth, cookie, target } = await setUp();
+
+    await auth.api.setUserPassword({
+      body: { userId: target.id, newPassword: "brand-new-password" },
+      headers: new Headers({ cookie }),
+    });
+
+    const signedIn = await auth.api.signInEmail({
+      body: { email: "agent@example.com", password: "brand-new-password" },
+    });
+    expect(signedIn.token).toBeTruthy();
+  });
+});
+
+describe("magic-link tokens at rest", () => {
+  it("stores a hash of the token, and verify still accepts the emailed token", async () => {
+    const tokens: string[] = [];
+    const auth = createTestAuth((t) => tokens.push(t));
+    const ctx = await auth.$context;
+    await auth.api.signUpEmail({
+      body: {
+        email: "staff@example.com",
+        name: "Staff",
+        password: "password-12345",
+      },
+    });
+
+    await auth.api.signInMagicLink({
+      body: { email: "staff@example.com" },
+      headers: new Headers(),
+    });
+
+    const emailed = tokens[0];
+    expect(emailed).toBeTruthy();
+    expect(
+      await ctx.internalAdapter.findVerificationValue(`magic-link:${emailed}`)
+    ).toBeNull();
+
+    const result = await auth.api.magicLinkVerify({
+      query: { token: emailed },
+      headers: new Headers(),
+    });
+    expect(result?.user.email).toBe("staff@example.com");
+  });
+});
+
+describe("sign-in toggles on the completion steps", () => {
+  const flags = { ...ALL_ON };
+  const getFlags = async () => ({ ...flags });
+
+  function verifyLink(token: string) {
+    return new Request(
+      `${BASE_URL}/api/auth/magic-link/verify?token=${token}&callbackURL=%2Fpost-auth`
+    );
+  }
+
+  it("turns a magic link away with a redirect to /login while the method is off, and keeps the token", async () => {
+    const tokens: string[] = [];
+    const auth = createTestAuth((t) => tokens.push(t), getFlags);
+    await auth.api.signUpEmail({
+      body: {
+        email: "staff@example.com",
+        name: "Staff",
+        password: "password-12345",
+      },
+    });
+    flags.magicLinkEnabled = true;
+    await auth.api.signInMagicLink({
+      body: { email: "staff@example.com" },
+      headers: new Headers(),
+    });
+
+    flags.magicLinkEnabled = false;
+    const refused = await auth.handler(verifyLink(tokens[0]));
+    expect(refused.status).toBe(302);
+    expect(refused.headers.get("location")).toBe(
+      "/login?error=magic_link_disabled"
+    );
+    expect(refused.headers.get("set-cookie")).toBeNull();
+
+    // Never consumed, so turning the method back on makes the link work.
+    flags.magicLinkEnabled = true;
+    const accepted = await auth.handler(verifyLink(tokens[0]));
+    expect(accepted.status).toBe(302);
+    expect(accepted.headers.get("location")).toBe(`${BASE_URL}/post-auth`);
+    expect(accepted.headers.get("set-cookie")).toContain("session_token");
+  });
+
+  it("turns the Google callback away with a redirect to /login while Google is off", async () => {
+    const auth = createTestAuth(undefined, getFlags);
+    const callback = () =>
+      auth.handler(
+        new Request(`${BASE_URL}/api/auth/callback/google?code=c&state=s`)
+      );
+
+    flags.googleLoginEnabled = false;
+    const refused = await callback();
+    expect(refused.status).toBe(302);
+    expect(refused.headers.get("location")).toBe(
+      "/login?error=google_disabled"
+    );
+
+    // With the toggle on, the request reaches Better Auth's own handler (which
+    // rejects this made-up state), not the policy.
+    flags.googleLoginEnabled = true;
+    const allowed = await callback();
+    expect(allowed.headers.get("location")).not.toContain("google_disabled");
+  });
+
+  it("also turns away the form-post form of the Google callback", async () => {
+    const auth = createTestAuth(undefined, getFlags);
+    flags.googleLoginEnabled = false;
+    const refused = await auth.handler(
+      new Request(`${BASE_URL}/api/auth/callback/google`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          origin: BASE_URL,
+        },
+        body: "code=c&state=s",
+      })
+    );
+    expect(refused.headers.get("location")).toBe(
+      "/login?error=google_disabled"
+    );
+  });
+});
+
+describe("password-reset response time", () => {
+  function createResetAuth(
+    sendResetPassword: (data: { user: { email: string } }) => Promise<void>
+  ) {
+    return betterAuth({
+      database: memoryAdapter({
+        user: [],
+        session: [],
+        account: [],
+        verification: [],
+      }),
+      secret: "test-only-secret-at-least-32-characters-long",
+      baseURL: BASE_URL,
+      emailAndPassword: { enabled: true, sendResetPassword },
+      advanced: { backgroundTasks: AUTH_BACKGROUND_TASKS },
+    });
+  }
+
+  async function withAccount(auth: ReturnType<typeof createResetAuth>) {
+    await auth.api.signUpEmail({
+      body: {
+        email: "staff@example.com",
+        name: "Staff",
+        password: "password-12345",
+      },
+    });
+  }
+
+  it("answers an existing account before the reset email has been rendered and queued", async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const delivered: string[] = [];
+    const auth = createResetAuth(async ({ user }) => {
+      await gate;
+      delivered.push(user.email);
+    });
+    await withAccount(auth);
+
+    // The sender is still blocked on `gate` here, so this only resolves if the
+    // request does not wait for it.
+    const response = await auth.api.requestPasswordReset({
+      body: { email: "staff@example.com" },
+    });
+
+    expect(response.status).toBe(true);
+    expect(delivered).toEqual([]);
+    release();
+    await vi.waitFor(() => expect(delivered).toEqual(["staff@example.com"]));
+  });
+
+  it("still answers, and raises no unhandled rejection, when queuing the email fails", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const auth = createResetAuth(() =>
+        Promise.reject(new Error("smtp is down"))
+      );
+      await withAccount(auth);
+
+      const response = await auth.api.requestPasswordReset({
+        body: { email: "staff@example.com" },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(response.status).toBe(true);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      log.mockRestore();
+    }
   });
 });
 

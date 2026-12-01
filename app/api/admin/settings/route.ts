@@ -52,8 +52,17 @@ function attachmentSettingsFrom(
   };
 }
 
-// GET — agent/admin can read (middleware already enforced access)
-export async function GET(_request: NextRequest) {
+// GET — admin only. proxy.ts restricts /api/admin/* to admins and this handler
+// checks too, so an agent gets 403 here. Nothing agent-facing fetches it: the
+// agent and admin layouts hand the theme to ThemeProvider as server-rendered
+// props, and the only client call from ThemeProvider is the PATCH below.
+export async function GET(request: NextRequest) {
+  try {
+    requireAdminFromRequest(request);
+  } catch (e) {
+    return e as Response;
+  }
+
   const [row] = await db
     .select()
     .from(platformSettings)

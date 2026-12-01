@@ -28,6 +28,20 @@ Anything needing manual work on upgrade is called out under **Upgrade notes**.
 - **Sign-in, magic-link and password-reset limits now hold.** Better Auth had no rate-limit settings, so it used an in-memory counter (reset on every restart, multiplied by the number of replicas) keyed on the same spoofable header, which allowed unlimited password guessing and magic-link or reset mail-bombing. Better Auth now reads the same trusted IP, through a private header that `app/api/auth/[...all]/route.ts` always overwrites, and keeps its counters in the existing `rate_limit_hits` table, so they survive restarts and are shared across replicas. Its default rules are unchanged and, as before, only apply in production.
 - **Per-account limits on sign-in, magic link and reset.** Over HTTP, sign-in is limited to 10 attempts per email per 15 minutes, and magic-link and password-reset requests to 5 each. They count whether or not the account exists and answer the same way, so they reveal nothing about who has one. Because attempts are counted, someone can lock a known address out of password sign-in for up to 15 minutes by guessing at it; magic link and Google sign-in are unaffected.
 - **The no-SMTP email change no longer allows unlimited password guesses.** Checking the current password there ran in-process, outside every limiter. It is now limited to 5 attempts per user per 15 minutes.
+- **First-run setup can no longer create several admins.** `POST /api/setup` checked "no admin yet" and created the admin in two separate steps, so requests arriving together on a fresh install could each create one. It now takes a Postgres advisory lock and checks again inside it: a second request that arrives while the first is working gets `409` ("Setup is already being completed"), and one that arrives afterwards gets `403` as before.
+- **Better Auth's admin-plugin endpoints are refused over HTTP.** `/api/auth/admin/*` let any admin session set a role to an arbitrary string, delete a user without Docket's anonymization or last-admin guard, and impersonate a user with no audit entry. Docket's own `/api/users` and Orbit actions do those jobs with the guards, and nothing in the app called the plugin's endpoints, so they now answer `403`. In-process calls, such as the admin password reset, are unaffected.
+- **Magic-link tokens are stored hashed.** The `verification` table held the raw token of every pending magic link, so a database read or backup yielded working sign-in links for the next five minutes. Only a hash is stored now. See the upgrade note: links already sent stop working.
+- **Turning a sign-in method off also stops its in-flight links.** The toggles blocked requesting a magic link and starting Google sign-in, but not completing them, so a link emailed before the switch, or a Google round trip already started, still signed the user in. `/magic-link/verify` and the Google callback now follow the toggle and send the user to `/login` with a message instead of a JSON error. A refused magic link is not used up.
+- **Password-reset response time no longer reveals whether an account exists.** The reset email was rendered, queued and audited before the response only when the account existed. It now runs after the response (Better Auth's `advanced.backgroundTasks`; a failure is logged, never raised). This assumes a long-running Node process, which is how Docket deploys. Magic-link requests already took the same path for every address.
+- **Every `/api/admin/*` handler checks the admin role itself.** The `GET` handlers for categories, custom fields, priorities, statuses, email templates, integration settings and platform settings relied on the proxy alone. They now call `requireAdminFromRequest()` like the rest. Behaviour is unchanged: agents already got `403` from the proxy, and nothing agent-facing fetches these routes. Comments and `CLAUDE.md` that said agents could read `GET /api/admin/settings` are corrected.
+- **Ticket channel auth compares the token in the database.** `POST /api/pusher/auth` read the ticket's stored token and compared it in the app; it now matches ticket id and token in one query, as the other customer routes do. No such ticket and a wrong token were already the same `403`.
+- **Assigning a ticket checks the assignee.** `PATCH /api/tickets/[id]` stored any `assignedAgentId`, including an unknown user, a non-agent or a deactivated agent. It now answers `400 Invalid agent.` before changing anything; `null` still unassigns. The bulk assign already checked the user and role, and now also refuses a deactivated agent.
+- **Smaller hardening.** Indexes on `session.user_id`, `account.user_id` and `verification.identifier`, the columns Better Auth looks up on every sign-in and reset. `pnpm create:admin` and `pnpm make:admin` lower-case the email they are given, since Better Auth looks users up by the lower-cased address and a mixed-case row could never sign in.
+
+### Fixed
+
+- **Downloading an attachment with a non-ASCII filename through the public API no longer fails with a 500.** `GET /api/v1/tickets/:id/attachments/:attachmentId` put the stored filename straight into `Content-Disposition`, which throws on characters above U+00FF. It now sends an ASCII `filename` fallback plus `filename*=UTF-8''…`.
+- **The login form explains a refused sign-in method.** `/login?error=magic_link_disabled` and `?error=google_disabled` show a message. The documentation that claimed an expired magic link shows "This link has expired…" on `/login` is corrected: it lands there without a message.
 
 ### Upgrade notes
 
@@ -55,6 +69,18 @@ Anything needing manual work on upgrade is called out under **Upgrade notes**.
   is trusted, every caller shares one bucket per per-IP limit, and the per-account limits are
   what protect sign-in. The variable is read at startup, so restart after changing it. See
   `docs/deployment-and-zammad-migration.md`. No database migration is needed.
+
+- **Magic links sent before this upgrade stop working at deploy.** Tokens are now stored hashed,
+  so a link that was emailed under the old scheme (stored raw) no longer matches. They last five
+  minutes anyway; anyone caught mid-sign-in requests a new one.
+- **A database migration (`0018`) adds three indexes** on the Better Auth tables (`session.user_id`,
+  `account.user_id`, `verification.identifier`). It runs with the usual migrate step
+  (`docker compose` migrate service, the image entrypoint, or `pnpm db:migrate`) and needs no
+  manual work. It takes a short write lock on `session`, `account` and `verification` while each
+  index builds, which on a normal install is a fraction of a second.
+- `POST /api/setup` can now answer `409` while another setup request is running. Better Auth's
+  `/api/auth/admin/*` endpoints answer `403`; if you called them directly with an admin session,
+  use the Docket admin screens or `/api/users` instead.
 
 ## [0.9.0] - 2026-11-27
 

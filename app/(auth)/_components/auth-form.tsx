@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
 import { authClient } from "@/lib/auth-client";
+import { loginErrorMessage } from "@/lib/login-errors";
 import { getInitials } from "@/lib/utils";
 
 interface AuthFormProps {
@@ -51,6 +52,9 @@ function AuthFormInner({
 
   const callbackURL = searchParams.get("next") ?? "/post-auth";
   const passwordJustReset = searchParams.get("passwordReset") === "1";
+  // Set when a magic link or Google round trip was refused because that
+  // method has been turned off (lib/auth-policy.ts redirects here).
+  const methodDisabledMessage = loginErrorMessage(searchParams.get("error"));
 
   async function handleGoogleSignIn() {
     setError(null);
@@ -167,6 +171,15 @@ function AuthFormInner({
               {passwordJustReset && (
                 <p className="text-sm text-bark bg-cream rounded-md px-3 py-2">
                   Password updated. Sign in with your new password.
+                </p>
+              )}
+
+              {methodDisabledMessage && (
+                <p
+                  className="text-sm text-red-600 bg-red-50 rounded-md px-3 py-2"
+                  role="alert"
+                >
+                  {methodDisabledMessage}
                 </p>
               )}
 

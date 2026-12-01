@@ -1,14 +1,21 @@
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { requireAdminFromRequest } from "@/lib/authz";
 import {
   EMAIL_TEMPLATE_TYPES,
   getAllEmailTemplates,
 } from "@/lib/email-templates";
 
-// GET — agent/admin can read (middleware already enforced access). Returns
+// GET — admin only (proxy.ts restricts /api/admin/*; checked here too). Returns
 // all 4 customizable types with their metadata (label, merge tags, default
 // subject) plus whatever custom subject/body an admin has already saved.
-export async function GET(_request: NextRequest) {
+export async function GET(request: NextRequest) {
+  try {
+    requireAdminFromRequest(request);
+  } catch (e) {
+    return e as Response;
+  }
+
   const rows = await getAllEmailTemplates();
 
   return NextResponse.json(

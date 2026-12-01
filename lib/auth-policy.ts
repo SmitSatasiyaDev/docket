@@ -1,4 +1,5 @@
 import { APIError } from "better-auth/api";
+import { SIGN_IN_DISABLED_ERRORS } from "@/lib/login-errors";
 
 // The body of Better Auth's `hooks.before`, kept apart from lib/auth.ts so it
 // can be tested without that module's top-level await and database import.
@@ -15,6 +16,9 @@ export type PolicySettings = {
  * validated by the endpoint. */
 export type AuthPolicyContext = {
   path: string;
+  /** Route parameters. `path` is the endpoint's template (`/callback/:id`),
+   * not the URL, so the provider is read from here. */
+  params?: Record<string, string | undefined> | undefined;
   body?: unknown;
   request?: Request | undefined;
 };
@@ -36,6 +40,17 @@ export const AUTH_EMAIL_LIMITS = {
   magicLink: { limit: 5, windowMinutes: 15 },
   passwordReset: { limit: 5, windowMinutes: 15 },
 } as const;
+
+// The two completion steps are reached by following a link (the emailed
+// magic link, Google's redirect back), so a JSON 403 would leave the person on
+// a blank page of raw JSON. Send them to the login form with a reason instead.
+// The location is relative on purpose: the browser resolves it against the
+// public URL it used, which a reverse proxy may differ from the configured one.
+function redirectToLogin(error: string): APIError {
+  return new APIError("FOUND", undefined, {
+    location: `/login?error=${error}`,
+  });
+}
 
 function emailFromBody(body: unknown): string | null {
   if (typeof body !== "object" || body === null || !("email" in body)) {
@@ -67,9 +82,24 @@ export async function enforceAuthPolicy(
     });
   }
 
+  // Better Auth's admin plugin exposes set-role (any role string), remove-user
+  // (skips the app's anonymization and last-admin guard) and impersonate-user
+  // (writes no audit entry) to any admin session. Docket's own /api/users and
+  // Orbit actions apply those guards, and nothing in the app calls these over
+  // HTTP, so refuse them all. In-process calls such as
+  // auth.api.setUserPassword carry no ctx.request and are unaffected.
+  if (ctx.path.startsWith("/admin/") && ctx.request) {
+    throw new APIError("FORBIDDEN", {
+      message: "Not available.",
+    });
+  }
+
   const isPasswordSignIn = ctx.path === "/sign-in/email";
   const isMagicLinkRequest = ctx.path === "/sign-in/magic-link";
   const isSocialSignIn = ctx.path === "/sign-in/social";
+  const isMagicLinkVerify = ctx.path === "/magic-link/verify";
+  const isGoogleCallback =
+    ctx.path === "/callback/:id" && ctx.params?.id === "google";
   const isPasswordReset =
     ctx.path === "/request-password-reset" || ctx.path === "/reset-password";
   if (
@@ -77,6 +107,8 @@ export async function enforceAuthPolicy(
       isPasswordSignIn ||
       isMagicLinkRequest ||
       isSocialSignIn ||
+      isMagicLinkVerify ||
+      isGoogleCallback ||
       isPasswordReset
     )
   ) {
@@ -98,6 +130,14 @@ export async function enforceAuthPolicy(
     throw new APIError("FORBIDDEN", {
       message: "Google sign-in is disabled.",
     });
+  }
+  // Turning a method off also stops links already in flight: a magic link
+  // emailed before the toggle, or a Google round trip started before it.
+  if (isMagicLinkVerify && !settings.magicLinkEnabled) {
+    throw redirectToLogin(SIGN_IN_DISABLED_ERRORS.magicLink);
+  }
+  if (isGoogleCallback && !settings.googleLoginEnabled) {
+    throw redirectToLogin(SIGN_IN_DISABLED_ERRORS.google);
   }
   // Nothing to reset into if password login itself is off.
   if (isPasswordReset && !settings.passwordLoginEnabled) {

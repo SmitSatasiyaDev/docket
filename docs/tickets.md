@@ -435,7 +435,7 @@ So a teammate working the *other* ticket can't miss a link, it surfaces in four 
 | GET | `/api/tickets` | Agent/Admin | List all tickets (paginated, filterable) |
 | GET | `/api/tickets/mine` | Customer (token) | List tickets for a customer email (via token in query) |
 | GET | `/api/tickets/{id}` | Customer (token) / Agent | Get ticket details |
-| PATCH | `/api/tickets/{id}` | Agent/Admin | Update status, priority, category, or assigned agent |
+| PATCH | `/api/tickets/{id}` | Agent/Admin | Update status, priority, category, or assigned agent. `assignedAgentId` must be an existing, non-deactivated agent or admin, otherwise `400 { "error": "Invalid agent." }` (checked before anything is written); `null` unassigns |
 | PATCH | `/api/tickets/{id}/close` | Customer (token) / Agent | Close the ticket |
 | PATCH | `/api/tickets/{id}/reopen` | Customer (token) / Agent | Reopen the ticket |
 | POST | `/api/tickets/{id}/comments` | Customer (token) / Agent | Add a comment or internal note |
@@ -445,5 +445,5 @@ So a teammate working the *other* ticket can't miss a link, it surfaces in four 
 | POST | `/api/tickets/{id}/split` | Agent/Admin | Split a customer reply into a new ticket (body: `{ commentId, subject }`) |
 | GET / POST | `/api/tickets/{id}/links` | Agent/Admin | List links / add one (body: `{ ticketNumber, type }`) |
 | DELETE | `/api/tickets/{id}/links/{linkId}` | Agent/Admin | Remove a link (from either end) |
-| PATCH | `/api/tickets/bulk` | Admin only | Bulk assign, change status, change priority, or add a tag across up to 200 tickets at once (body: `{ ids, action: "assign" \| "status" \| "priority" \| "tag", value }`) |
+| PATCH | `/api/tickets/bulk` | Admin only | Bulk assign, change status, change priority, or add a tag across up to 200 tickets at once (body: `{ ids, action: "assign" \| "status" \| "priority" \| "tag", value }`). Assigning applies the same agent check as the single-ticket `PATCH` |
 | DELETE | `/api/tickets/bulk` | Admin only | Bulk hard delete (spam removal) across up to 200 tickets at once |

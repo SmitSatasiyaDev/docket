@@ -80,11 +80,13 @@ On a brand-new install (no admin user exists yet), the operator does **not** nee
 3. `POST /api/setup` creates the admin (via `createAdminUser` in `lib/bootstrap-admin.ts`, the same path as `pnpm create:admin`), seeds default statuses/categories/priorities (`lib/seed-defaults.ts`), and persists the chosen theme to `platform_settings`.
 4. The wizard auto-signs-in with the just-created credentials, then step 3 offers optional SMTP / Google OAuth / Pusher Channels / push notifications (Pusher Beams or Web Push) / storage setup (same forms as **Admin → Integrations**, skippable and revisitable any time — see `lib/integration-settings.ts`) before landing on `/dashboard`.
 
-**Security:** `POST /api/setup` and the `/setup` page are intentionally unauthenticated (there's no admin to authenticate as yet) but **self-disabling** — both check `isSetupComplete()` and return `403` / redirect to `/login` the moment an admin exists, so the bootstrap path can never be replayed to mint a second admin on a live install. `pnpm create:admin` remains available as a CLI alternative.
+**Security:** `POST /api/setup` and the `/setup` page are intentionally unauthenticated (there's no admin to authenticate as yet) but **self-disabling** — both check for an existing admin (`hasAdminUser()` in `lib/setup.ts`) and return `403` / redirect to `/login` the moment one exists, so the bootstrap path can never be replayed to mint a second admin on a live install. `pnpm create:admin` remains available as a CLI alternative.
+
+**Concurrent first requests.** "No admin yet" and "create the admin" are two steps, so on its own the check would let several requests that arrive together each create an admin. `POST /api/setup` therefore takes a Postgres advisory lock (`withSetupLock` in `lib/setup.ts`, `pg_try_advisory_xact_lock`) and checks again for an admin inside it. The lock is transaction-scoped, so Postgres releases it however the request ends, and it does not wait: a request that finds it held answers `409` ("Setup is already being completed. Try again in a moment.") and one that finds an admin answers `403`. The lock holds no rows, so Better Auth's own writes inside `auth.api.signUpEmail` (made on other pool connections) never wait on it. `pnpm create:admin` is not locked: it may legitimately add several admins, and the `user.email` unique constraint already stops a duplicate address.
 
 ### Sign-In Method Toggles
 
-An admin can enable/disable each method at runtime from **`/admin/appearance`** (stored in `platform_settings`: `passwordLoginEnabled`, `magicLinkEnabled`, `googleLoginEnabled`). Fresh install default: only `passwordLoginEnabled` is `true` — matches `pnpm create:admin` being the zero-dependency bootstrap path (no SMTP/OAuth required to get in the door). An admin opts into magic link and/or Google afterward once SMTP/OAuth credentials are actually configured. This is enforced **server-side**, not just hidden in the UI: `lib/auth.ts` registers a `hooks.before` middleware that rejects `/sign-in/email`, `/sign-in/magic-link`, and `/sign-in/social` requests when the corresponding toggle is off, so a disabled method can't be used by calling the API directly. The settings UI (and the API route backing it) refuses to let all three be disabled at once — at least one method must always remain reachable.
+An admin can enable/disable each method at runtime from **`/admin/appearance`** (stored in `platform_settings`: `passwordLoginEnabled`, `magicLinkEnabled`, `googleLoginEnabled`). Fresh install default: only `passwordLoginEnabled` is `true` — matches `pnpm create:admin` being the zero-dependency bootstrap path (no SMTP/OAuth required to get in the door). An admin opts into magic link and/or Google afterward once SMTP/OAuth credentials are actually configured. This is enforced **server-side**, not just hidden in the UI: `lib/auth.ts` registers a `hooks.before` hook (the rules live in `lib/auth-policy.ts`) that rejects `/sign-in/email`, `/sign-in/magic-link`, and `/sign-in/social` requests when the corresponding toggle is off, so a disabled method can't be used by calling the API directly. The **completion steps** follow the same toggle, so turning a method off also stops links already in flight: `GET /magic-link/verify` (the emailed link) is refused when `magicLinkEnabled` is off, and the Google OAuth callback (`/callback/:id` with `id = google`, GET or POST) is refused when `googleLoginEnabled` is off. Both are followed by a browser, so instead of JSON they answer a `302` to `/login?error=magic_link_disabled` or `/login?error=google_disabled`, and the login form shows a message ("Magic link sign-in is turned off…" / "Google sign-in is turned off…"). A refused magic link is not consumed: switching the method back on makes it work again until its 5 minutes are up. The password-reset endpoints (`/request-password-reset`, `/reset-password`) answer `403` when `passwordLoginEnabled` is off. The settings UI (and the API route backing it) refuses to let all three be disabled at once — at least one method must always remain reachable.
 
 Google's toggle only controls whether the *configured* provider is offered — turning it on without a Client ID/Secret set (via Integrations or env) does nothing (the switch is disabled in the UI in that case). Google credentials are resolved once, at process startup (`lib/auth.ts` reads `getGoogleOAuthSettings()` via a top-level `await`, since Better Auth builds `socialProviders` synchronously) — unlike every other integration, saving new Google credentials from Admin → Integrations needs an app restart (`docker compose restart app`) before sign-in picks them up, even though the UI reflects the saved value immediately.
 
@@ -98,14 +100,14 @@ Google's toggle only controls whether the *configured* provider is offered — t
 4. **Magic link:** Always shows: `"If this email is valid, a sign-in link has been sent."` regardless of whether the email exists (prevents account enumeration).
 5. **Google OAuth:** Redirects to Google → returns to the app → session created.
 6. On success: redirected to `/dashboard` (via `/post-auth`).
-7. On failure: password shows `"Invalid email or password."`; an expired/invalid magic link shows `"This link has expired or has already been used. Request a new one."` with a link back to `/login`.
+7. On failure: password shows `"Invalid email or password."`. An expired or already-used magic link has no session to land on, so Better Auth's redirect (`/post-auth?error=INVALID_TOKEN`) ends back at `/login` without a message; request a new link there. A link or Google round trip for a method an admin has since turned off lands on `/login` with an explanatory message (see [Sign-In Method Toggles](#sign-in-method-toggles)).
 
 ### Password Rules
 
 - Minimum **8 characters** (`emailAndPassword.minPasswordLength` in `lib/auth.ts`).
 - Hashed and stored by Better Auth in the `account` table (`provider_id = 'credential'`) — the app never handles raw password hashing itself.
 - `requireEmailVerification` is off — self-hosted installs may not have SMTP configured, so password sign-in must not depend on receiving an email.
-- **Self-service reset:** `/forgot-password` → email + Better Auth's `sendResetPassword` (`lib/auth.ts`) sends a link via `resetPasswordTemplate` → `/reset-password?token=...` sets a new password. Same generic-success-message anti-enumeration pattern as magic link. Reset link expires in **1 hour**, single-use (Better Auth's `verification` table). Blocked entirely (`403`) if `passwordLoginEnabled` is off — there's nothing to reset into.
+- **Self-service reset:** `/forgot-password` → email + Better Auth's `sendResetPassword` (`lib/auth.ts`) sends a link via `resetPasswordTemplate` → `/reset-password?token=...` sets a new password. Same generic-success-message anti-enumeration pattern as magic link, and the response time doesn't reveal an account either: Better Auth does the render, queue and audit work only for an existing account, so `lib/auth.ts` sets `advanced.backgroundTasks` (`lib/auth-background.ts`) to run `sendResetPassword` after the response (a failure is logged, never raised). That assumes a long-running Node process, which is how Docket deploys; on a serverless host the task could be cut short. Magic-link requests need no such step: the plugin calls `sendMagicLink` for every address without looking the user up. Reset link expires in **1 hour**, single-use (Better Auth's `verification` table). Blocked entirely (`403`) if `passwordLoginEnabled` is off — there's nothing to reset into.
 - **Admin-initiated reset:** an admin can directly set a new password for any user from **`/admin/users`** ("Reset Password") — no old password required, no email sent. Backed by Better Auth's admin plugin (`auth.api.setUserPassword`, `PATCH /api/users/[id]` with `{ password }`). Hidden when `passwordLoginEnabled` is off (nothing to reset into). Logged via `user.password_set_by_admin` in the audit log.
 - **Sessions end on reset.** `emailAndPassword.revokeSessionsOnPasswordReset` is on in `lib/auth.ts`, so a completed reset (emailed link, or the profile "Set a password" flow below) deletes **every** session of that user. The reset page (`app/(auth)/_components/reset-password-form.tsx`) then signs the user straight back in with the password they just chose, so on the device where they did it they land on `/post-auth` signed in with a brand-new session; every other device is signed out. If that automatic sign-in fails (for example the token had already been consumed), they are sent to `/login?passwordReset=1`, which shows a "password updated, sign in" notice.
 - **Admin-set passwords end sessions too.** `PATCH /api/users/[id]` with `{ password }` deletes the target user's sessions after Better Auth's `setUserPassword` succeeds (that call rewrites the hash but leaves sessions alive). If the admin sets their **own** password, the session they are using is kept and their others are deleted.
@@ -145,6 +147,7 @@ An admin can add a new agent/admin from **`/admin/users`** ("Add User") instead 
 
 - Valid for **5 minutes** (300 seconds, Better Auth's default; `lib/auth.ts` does not override `expiresIn`).
 - Single-use — consumed when the link is opened, before the session is created.
+- **Stored hashed.** `magicLink({ storeToken: "hashed" })` in `lib/auth.ts` writes only a hash of the token to `verification` (identifier `magic-link:<hash>`), so a database read or backup does not yield a working link; the raw token exists only in the emailed URL. This is the plugin option, not the global `verification.storeIdentifier`, because the reset-password and email-change tokens are written and looked up by Docket itself under their raw identifiers (`lib/password-setup-token.ts`, `app/actions/reset-password.ts`, `lib/email-change.ts`). Links issued before this was enabled are stored raw and stop working at deploy.
 - Requesting a new link does **not** invalidate earlier ones: every request stores its own token, and each stays valid until it is used or expires. (Better Auth's magic-link plugin never looks for a previous token.)
 - Rate limited, see [Rate limiting](#rate-limiting) below: **5 requests per email per 15 minutes** (Docket), plus **5 per IP per minute** on `/sign-in/magic-link` and `/magic-link/verify` (Better Auth's plugin default).
 - **Unverified accounts are reset on sign-in.** If the user a magic link resolves to has `email_verified = false`, Better Auth (1.6.22 and later) deletes every `account` row of that user (the password and any Google link), deletes all their sessions, and only then sets `email_verified = true` and signs them in. A magic link proves control of the mailbox, so nothing created before that proof is trusted. Accounts Docket creates itself (setup wizard, `pnpm create:admin`, the Zammad user migration, **Add User**) are written with `email_verified = true`. The profile email change (see [Changing Your Email](#changing-your-email-profile)) also always leaves `email_verified = true`: a change that cleared it would make the user's next magic-link sign-in delete their password and Google link. `tests/better-auth-integration.test.ts` runs the real library to pin both halves of this.
@@ -182,7 +185,7 @@ The profile's no-SMTP email change checks the current password in-process, outsi
 
 - Database-backed sessions (stored in `session` table).
 - Default TTL: **7 days** with sliding expiry — TTL resets on each authenticated request.
-- A deactivated user's sessions are revoked immediately by the Better Auth Admin Plugin.
+- A deactivated user's sessions are deleted by Docket itself when an admin deactivates them (`PATCH /api/users/[id]` and the Orbit ban action), not by Better Auth's admin plugin, whose endpoints are not reachable over HTTP (see [Better Auth Admin Plugin](#4-better-auth-admin-plugin)).
 - A password reset (self-service or profile setup) and an admin-set password also end the user's sessions — see [Password Rules](#password-rules). Because of the 60-second cookie cache below, a revoked session can still be served for up to a minute.
 - 60-second cookie cache (`session.cookieCache` in `lib/auth.ts`) to skip a DB round-trip on most requests — trusts a signed cookie blob for up to 60s without re-checking the DB. Sign-out (`app/actions/auth.ts`) calls `auth.api.signOut()` directly from a Server Action rather than through the HTTP route, which needs Better Auth's `nextCookies()` plugin (last in the `plugins` array in `lib/auth.ts`) to actually forward the resulting cookie-clearing headers to the browser — without it, the DB session is deleted correctly but the browser keeps a still-valid cache cookie for up to 60s, so the user appears to stay signed in until it expires on its own.
 
@@ -197,6 +200,8 @@ Roles are stored in `user.role`:
 | Agent | `agent` | Admin assigns in admin panel |
 | Admin | `admin` | `pnpm make:admin email@...` or promoted in admin panel |
 
+Emails are stored lower-cased, because Better Auth looks users up by lower-cased email. `pnpm create:admin`, `pnpm make:admin` and the setup wizard trim and lower-case what they are given, so `Admin@Example.com` finds (or creates) `admin@example.com`.
+
 There is no `customer` role — customers are not users in the system. They are identified only by the email stored on each ticket.
 
 New users who sign in via magic link or Google for the first time are auto-created with no meaningful role (`user`, the DB column default) and cannot access the agent portal until an admin assigns the `agent` or `admin` role. Password accounts don't go through this path at all — they're only ever created via `pnpm create:admin`, the setup wizard, or "Add User" in the admin panel, all of which set the role directly at creation time, so there's no "unassigned password user" state to worry about.
@@ -205,16 +210,19 @@ New users who sign in via magic link or Google for the first time are auto-creat
 
 ## 4. Better Auth Admin Plugin
 
-The Better Auth Admin Plugin gives platform admins additional capabilities:
+`lib/auth.ts` registers Better Auth's admin plugin (`admin()` from `better-auth/plugins/admin`). Docket uses it for two things only: the `role`, `banned`, `ban_reason` and `ban_expires` columns it adds to `user`, and **in-process** calls from server code (today `auth.api.setUserPassword` in `POST /api/users` and `PATCH /api/users/[id]`).
 
-| Feature | Description |
-|---------|-------------|
-| Ban user | Revokes all sessions. User cannot sign in. Surfaced in the admin UI as **Deactivate** — see `docs/admin-portal.md`. |
-| Unban user | Restores sign-in access. Surfaced as **Reactivate**. |
-| Impersonate user | Admin logs in as any user for support. Opens a separate session. |
-| Revoke sessions | Revoke any user's sessions individually or all at once. |
+**Its HTTP endpoints are refused.** The plugin exposes `/api/auth/admin/*` (`set-role`, `ban-user`, `remove-user`, `impersonate-user`, `list-users`, `revoke-user-sessions`, …) to any admin session. `enforceAuthPolicy` in `lib/auth-policy.ts` answers `403` to every path under `/admin/` when the call carries a request, i.e. arrived over HTTP; in-process `auth.api.*` calls carry none and are unaffected. The reasons: `set-role` accepts any role string, `remove-user` skips Docket's anonymization and last-admin guard, and `impersonate-user` writes no audit entry. Docket's own routes do the same jobs with those guards and an audit entry: role changes, deactivate/reactivate and delete go through `/api/users` and the Orbit actions (`app/actions/orbit-users.ts`), and both delete the user's sessions on a ban. Nothing in the app calls `authClient.admin.*`.
 
-These are accessible via the Orbit panel at `/orbit`.
+| Capability | How it is done in Docket |
+|------------|--------------------------|
+| Deactivate / reactivate a user | **Deactivate** / **Reactivate** in `/admin/users` (`PATCH /api/users/[id]`) or **Ban** / **Unban** in Orbit. Deletes the user's sessions; every session check also rejects `user.banned`. See `docs/admin-portal.md`. |
+| Change a role | `/admin/users`, or **Make admin / Make agent** in Orbit. |
+| Set a password | **Reset Password** in `/admin/users`, in-process through `auth.api.setUserPassword`. |
+| Impersonate a user | Not available. The plugin is configured for it (`impersonationSessionDuration`, `allowImpersonatingAdmins: false`) but its endpoint is refused over HTTP and no UI calls it. |
+| Revoke a user's sessions | Not available as a standalone action; they end on deactivation, on a password reset and when an admin sets a password. |
+
+Orbit (`/orbit`, admin only) has an **Overview** and three pages: **Users** (role switch and ban), **Email** (outbox and delivery events) and **Queues** (pg-boss state). It has no session list, impersonation or session revoke.
 
 ---
 
@@ -297,18 +305,22 @@ account
 
 verification
 +-- id                text PK
-+-- identifier        text  ← email address
-+-- value             text  ← hashed magic link token
++-- identifier        text  ← 'magic-link:<hash of the token>', 'reset-password:<token>',
+|                             'change-email:<sha256 of the token>'  (indexed)
++-- value             text  ← magic link: JSON { type, email, name }; reset-password: the user id;
+|                             change-email: JSON { userId, newEmail }
 +-- expires_at        timestamp (magic link: 5 min from creation)
-+-- created_at
++-- created_at / updated_at
 
 platform_settings (db/schema/settings.ts — not a Better Auth table)
 +-- id                        text PK, always 'default' (single row)
 +-- password_login_enabled    boolean default true
-+-- magic_link_enabled        boolean default true
-+-- google_login_enabled      boolean default true
++-- magic_link_enabled        boolean default false
++-- google_login_enabled      boolean default false
 +-- ...theme / appearance_mode (unrelated to auth, see docs/design-system.md)
 ```
+
+`session.user_id`, `account.user_id` and `verification.identifier` are indexed (`session_user_id_idx`, `account_user_id_idx`, `verification_identifier_idx`, migration `0018`), since Postgres does not index a foreign key by itself and Better Auth looks all three up on every sign-in or reset. A fresh install has only password sign-in on; with no `platform_settings` row at all, `getPlatformSettings()` (`lib/settings.ts`) answers the same defaults.
 
 ---
 
@@ -324,7 +336,11 @@ platform_settings (db/schema/settings.ts — not a Better Auth table)
 | CSRF | Better Auth handles CSRF on all POST routes |
 | Token reuse | Magic links are single-use |
 | Deactivated users | Sessions revoked on deactivation; every agent-session check also rejects `user.banned`, so an old cookie gets no ticket-API access (see `docs/permission-model.md`). A just-banned user can be served from the 60 s cookie cache for up to a minute |
-| Disabled sign-in methods bypassed via direct API call | `lib/auth.ts`'s `hooks.before` middleware rejects `/sign-in/email`, `/sign-in/magic-link`, `/sign-in/social`, `/request-password-reset`, `/reset-password` server-side when the matching `platform_settings` toggle is off — not just a hidden UI button |
+| Disabled sign-in methods bypassed via direct API call | `lib/auth.ts`'s `hooks.before` hook (`enforceAuthPolicy` in `lib/auth-policy.ts`) rejects `/sign-in/email`, `/sign-in/magic-link`, `/sign-in/social`, `/request-password-reset` and `/reset-password` server-side when the matching `platform_settings` toggle is off — not just a hidden UI button. It also refuses the completion steps, `/magic-link/verify` and the Google callback `/callback/google`, redirecting to `/login?error=…` — see [Sign-In Method Toggles](#sign-in-method-toggles) |
+| Admin-plugin endpoints used to skip Docket's guards | `enforceAuthPolicy` answers `403` to every `/admin/*` path of Better Auth over HTTP (`set-role` takes any role string, `remove-user` skips anonymization and the last-admin guard, `impersonate-user` is unaudited). In-process calls such as `auth.api.setUserPassword` are unaffected — see [Better Auth Admin Plugin](#4-better-auth-admin-plugin) |
+| Magic-link tokens readable from the database | Stored hashed (`magicLink({ storeToken: "hashed" })`); the raw token exists only in the emailed link |
+| Second admin minted through concurrent `/api/setup` calls | Advisory lock plus a re-check under it (`withSetupLock`, `lib/setup.ts`) — see [First-Run Setup](#first-run-setup-setup) |
+| Reset-request timing reveals which emails have an account | The reset email is sent after the response (`advanced.backgroundTasks`, `lib/auth-background.ts`) — see [Password Rules](#password-rules) |
 | Password brute-forcing | Per IP: Better Auth's limiter (production only), 3 sign-ins per 10 s, counted in Postgres on a trusted IP (`TRUSTED_PROXY_HOPS`, not the spoofable `X-Forwarded-For`). Per account: 10 attempts per email per 15 min, and 5 current-password checks per user per 15 min on the profile email change. 8-character minimum |
 | Open password sign-up / staff email enumeration via `POST /api/auth/sign-up/email` | `lib/auth-policy.ts` rejects that path with `403` for any HTTP call (`ctx.request` set) before the endpoint runs; in-process `auth.api.signUpEmail` calls are unaffected |
 | Locking out all sign-in | The settings API and UI both refuse to disable the last remaining enabled method |

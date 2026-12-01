@@ -1,6 +1,4 @@
 import { existsSync } from "node:fs";
-import { eq } from "drizzle-orm";
-import { ADMIN_ROLE } from "@/config/platform";
 
 if (existsSync(".env")) {
   process.loadEnvFile();
@@ -13,19 +11,14 @@ async function main() {
     process.exit(1);
   }
 
-  const [{ db }, { user }] = await Promise.all([
-    import("@/lib/db"),
-    import("@/db/schema"),
-  ]);
-
-  const [updated] = await db
-    .update(user)
-    .set({ role: ADMIN_ROLE, updatedAt: new Date() })
-    .where(eq(user.email, email))
-    .returning({ email: user.email, role: user.role });
+  const { normalizeEmail, promoteToAdmin } = await import(
+    "@/lib/bootstrap-admin"
+  );
+  const updated = await promoteToAdmin(email);
 
   if (!updated) {
-    console.error(`No user found with email: ${email}`);
+    // Emails are stored lower-cased, so say which spelling was looked up.
+    console.error(`No user found with email: ${normalizeEmail(email)}`);
     process.exit(1);
   }
 

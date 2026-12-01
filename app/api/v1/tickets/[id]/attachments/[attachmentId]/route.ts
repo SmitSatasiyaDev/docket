@@ -3,6 +3,7 @@ import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { ticketAttachments } from "@/db/schema";
 import { requireApiKey } from "@/lib/api-auth";
+import { attachmentContentDisposition } from "@/lib/content-disposition";
 import { db } from "@/lib/db";
 import { storage } from "@/lib/storage";
 
@@ -52,7 +53,7 @@ export async function GET(
   return new NextResponse(new Uint8Array(buffer), {
     headers: {
       "Content-Type": attachment.mimeType || "application/octet-stream",
-      "Content-Disposition": `attachment; filename="${attachment.filename.replace(/"/g, "")}"`,
+      "Content-Disposition": attachmentContentDisposition(attachment.filename),
       "Cache-Control": "private, max-age=3600",
     },
   });

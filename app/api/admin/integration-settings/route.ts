@@ -21,9 +21,15 @@ import { clearAllWebPushSubscriptions, testWebPushKeys } from "@/lib/web-push";
 const VALID_STORAGE_DRIVERS = new Set(["local", "s3", "r2"]);
 const VALID_PUSH_PROVIDERS = new Set(["pusher", "webpush"]);
 
-// GET — agent/admin can read (middleware already enforced /api/admin/* access).
+// GET — admin only (proxy.ts restricts /api/admin/*; checked here too).
 // Secret fields are never sent back to the browser — only whether one is set.
-export async function GET() {
+export async function GET(request: NextRequest) {
+  try {
+    requireAdminFromRequest(request);
+  } catch (e) {
+    return e as Response;
+  }
+
   return NextResponse.json(await getIntegrationSettingsSummary());
 }
 

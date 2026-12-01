@@ -73,6 +73,8 @@ There are two completely separate auth flows in this app:
 
 Never redirect customers to the agent login page and vice versa.
 
+Better Auth's own admin-plugin HTTP endpoints (`/api/auth/admin/*`) are refused in `lib/auth-policy.ts` — role changes, deactivation and deletion go through `/api/users` and the Orbit actions, which apply the app's guards and audit. In-process `auth.api.*` calls (no `ctx.request`) such as `setUserPassword` still work. Magic-link tokens are stored hashed.
+
 ### Color System
 
 The entire UI uses 4 brand colors (`bark`, `sand`, `stone`, `cream`) as Tailwind v4 utility classes. They are runtime-overridable via `ThemeProvider` — **do not hardcode hex values anywhere**.
@@ -127,7 +129,7 @@ Admins can change the platform color theme and appearance mode (light/dark/auto)
 
 - **`components/theme/theme-provider.tsx`** — `ThemeProvider` context wraps both `(agent)` and `(admin)` layouts. On mount it reads `localStorage` for instant hydration, then the server-rendered initial props take over. `applyThemeToDOM()` writes `--brand-*` vars + semantic theme tokens (`--primary`, `--sidebar`, etc.) to `document.documentElement.style`.
 - **`lib/settings.ts`** — `getPlatformSettings()` reads the single `platform_settings` row (id `"default"`).
-- **`app/api/admin/settings/route.ts`** — `GET` (any agent/admin) + `PATCH` (admin only) for theme + appearanceMode.
+- **`app/api/admin/settings/route.ts`** — `GET` + `PATCH`, both **admin only** (`proxy.ts` restricts all of `/api/admin/*` to admins and each handler also calls `requireAdminFromRequest`), for theme + appearanceMode and the other platform settings. Agents get the theme as server-rendered props on `ThemeProvider`, not by fetching this route.
 - **6 presets:** `default`, `ocean`, `forest`, `sunset`, `indigo`, `slate` — each defines both light and dark variant CSS vars.
 - **localStorage keys:** `docket_theme`, `docket_appearance` — cached for instant re-hydration without a DB round-trip.
 - **Pattern for new themes:** add a new preset object to `LIGHT_THEME_VARS` and `DARK_THEME_VARS` in `theme-provider.tsx`, then add it to the swatch list in `appearance-settings-form.tsx`.

@@ -14,8 +14,16 @@ function slugify(label: string): string {
     .replace(/^_|_$/g, "");
 }
 
-// GET — agent/admin can read (middleware already enforced access)
-export async function GET(_request: NextRequest) {
+// GET — admin only. proxy.ts already restricts /api/admin/*; this check keeps
+// the handler safe if the route is ever moved or the matcher changes. Agents
+// read priorities server-side (lib/ticket-config.ts).
+export async function GET(request: NextRequest) {
+  try {
+    requireAdminFromRequest(request);
+  } catch (e) {
+    return e as Response;
+  }
+
   const priorities = await db
     .select()
     .from(ticketPriorities)

@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { ADMIN_ROLE, AGENT_ROLE } from "@/config/platform";
@@ -11,7 +11,7 @@ const TICKET_CHANNEL_PREFIX = "private-ticket-";
 const USER_CHANNEL_PREFIX = "private-user-";
 
 // POST /api/pusher/auth — authorizes private-channel subscriptions. Outside the
-// middleware matcher because it serves two callers: an agent session gets the
+// proxy.ts matcher because it serves two callers: an agent session gets the
 // ticket list and any ticket (but only their own `private-user-{id}` bell), while
 // a customer proving a ticket `token` gets that one ticket and never the list.
 export async function POST(request: NextRequest) {
@@ -49,12 +49,15 @@ export async function POST(request: NextRequest) {
       if (!token) {
         return NextResponse.json({ error: "Forbidden." }, { status: 403 });
       }
+      // Id and token matched together in the database, as the other customer
+      // routes do: no such ticket and a wrong token are one outcome, and the
+      // stored token is never read back to be compared here.
       const [ticket] = await db
-        .select({ customerToken: tickets.customerToken })
+        .select({ id: tickets.id })
         .from(tickets)
-        .where(eq(tickets.id, ticketId))
+        .where(and(eq(tickets.id, ticketId), eq(tickets.customerToken, token)))
         .limit(1);
-      if (!ticket || ticket.customerToken !== token) {
+      if (!ticket) {
         return NextResponse.json({ error: "Forbidden." }, { status: 403 });
       }
     }

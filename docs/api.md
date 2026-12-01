@@ -301,7 +301,9 @@ curl https://support.example.com/api/v1/tickets/cku1a2b3c4d5e6f/attachments/ckw3
 
 **Response** — `200 OK`: the raw file bytes, with `Content-Type` set to the
 attachment's stored MIME type and `Content-Disposition: attachment` (so a
-browser hitting this URL directly downloads rather than navigates). `404`
+browser hitting this URL directly downloads rather than navigates). A filename
+that isn't plain ASCII is sent as an ASCII `filename` fallback plus
+`filename*=UTF-8''…`. `404`
 if the attachment doesn't exist or the underlying file is missing from storage.
 
 ## `GET /api/v1/tickets/:id/comments`

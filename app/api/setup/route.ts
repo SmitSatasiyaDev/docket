@@ -4,7 +4,7 @@ import { platformSettings } from "@/db/schema/settings";
 import { AdminCreationError, createAdminUser } from "@/lib/bootstrap-admin";
 import { db } from "@/lib/db";
 import { seedDefaults } from "@/lib/seed-defaults";
-import { hasAdminUser } from "@/lib/setup";
+import { hasAdminUser, queryHasAdminUser, withSetupLock } from "@/lib/setup";
 
 const VALID_THEMES = new Set([
   "default",
@@ -76,13 +76,37 @@ export async function POST(request: NextRequest) {
       : "auto";
   const brandName = body.brandName?.trim().slice(0, 60) || null;
 
-  try {
-    await createAdminUser({ name, email, password });
-  } catch (error) {
-    if (error instanceof AdminCreationError) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+  // The check above and the creation below are two steps, so on its own it is
+  // a race: requests arriving together on a fresh install could each see "no
+  // admin" and each create one. Take a database-wide lock, then ask again.
+  const outcome = await withSetupLock(async () => {
+    if (await queryHasAdminUser()) {
+      return { status: "done" } as const;
     }
-    throw error;
+    try {
+      await createAdminUser({ name, email, password });
+    } catch (error) {
+      if (error instanceof AdminCreationError) {
+        return { status: "refused", message: error.message } as const;
+      }
+      throw error;
+    }
+    return { status: "created" } as const;
+  });
+  if (!outcome.locked) {
+    return NextResponse.json(
+      { error: "Setup is already being completed. Try again in a moment." },
+      { status: 409 }
+    );
+  }
+  if (outcome.value.status === "done") {
+    return NextResponse.json(
+      { error: "Setup has already been completed." },
+      { status: 403 }
+    );
+  }
+  if (outcome.value.status === "refused") {
+    return NextResponse.json({ error: outcome.value.message }, { status: 400 });
   }
 
   // Make the install fully usable in one shot: seed ticket config and persist

@@ -1,3 +1,4 @@
+import type { BetterAuthOptions } from "better-auth";
 import { describe, expect, it, vi } from "vitest";
 
 // Settings in lib/auth.ts that the security model depends on. Importing the
@@ -24,6 +25,27 @@ describe("lib/auth.ts", () => {
     expect(auth.options.emailAndPassword?.revokeSessionsOnPasswordReset).toBe(
       true
     );
+  });
+
+  it("stores magic-link tokens hashed, so a database read does not yield a working link", async () => {
+    const { auth } = await import("@/lib/auth");
+
+    const plugin = auth.options.plugins?.find((p) => p.id === "magic-link");
+    expect(plugin?.options).toMatchObject({ storeToken: "hashed" });
+  });
+
+  it("sends the reset email in the background, so response time does not reveal whether an account exists", async () => {
+    const { auth } = await import("@/lib/auth");
+    const { AUTH_BACKGROUND_TASKS } = await import("@/lib/auth-background");
+
+    expect(auth.options.advanced?.backgroundTasks).toBe(AUTH_BACKGROUND_TASKS);
+  });
+
+  it("leaves verification identifiers raw, because reset and email-change tokens are written and read by Docket directly", async () => {
+    const { auth } = await import("@/lib/auth");
+
+    const options: BetterAuthOptions = auth.options;
+    expect(options.verification?.storeIdentifier).toBeUndefined();
   });
 
   it("reads the client IP only from the private header the route handler sets", async () => {

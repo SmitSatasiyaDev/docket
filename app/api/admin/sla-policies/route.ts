@@ -91,8 +91,15 @@ async function validatePolicyBody(body: PolicyBody): Promise<
   };
 }
 
-// GET — agent/admin can read (middleware already enforced access)
-export async function GET(_request: NextRequest) {
+// GET — admin only (proxy.ts restricts /api/admin/*; check here too when
+// re-enabled, like every other /api/admin handler)
+export async function GET(request: NextRequest) {
+  try {
+    requireAdminFromRequest(request);
+  } catch (e) {
+    return e as Response;
+  }
+
   const policies = await db
     .select()
     .from(slaPolicies)
