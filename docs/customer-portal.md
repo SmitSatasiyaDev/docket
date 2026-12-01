@@ -174,8 +174,8 @@ Since customers have no account, this page provides a convenient way to find all
 
 ## 7. Security
 
-- Customer token is embedded in the URL and stored hashed in the DB (considered a secret).
-- Customer can only see their own ticket via the token — enumeration is not possible.
-- All customer API responses strip `customerToken` before returning.
+- Customer token (`tickets.customer_token`, a random cuid2) is embedded in the URL and stored **in plaintext** in the DB, unique per ticket. It is not hashed: it is looked up by equality on every page load and is re-emailed to the customer in the my-tickets list, so it has to be readable. Treat it as a secret: anyone with database or backup access can open every customer's tickets.
+- A valid token for one ticket opens that ticket **and** lists the customer's other tickets (same customer, merged tickets excluded) with their links, so the customer can jump between them. This is intentional: holding one token already proves control of that email's tickets in this access model, and the my-tickets email gives the same access.
+- Customer can only see their own ticket via the token — enumeration is not possible.- All customer API responses strip `customerToken` before returning.
 - Internal notes are filtered server-side — never client-side only.
 - File upload validation is enforced both client-side and server-side.

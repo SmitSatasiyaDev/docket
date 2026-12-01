@@ -21,6 +21,7 @@ import {
 } from "@/lib/email-change-mail";
 import { isSmtpConfigured } from "@/lib/integration-settings";
 import { createPasswordSetupToken } from "@/lib/password-setup-token";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { isSessionFresh } from "@/lib/session-freshness";
 import { anonymizeUserContent } from "@/lib/user-deletion";
 
@@ -145,6 +146,19 @@ async function changeEmailWithPassword(
   }
   if (!password) {
     return { error: "Enter your current password to change your email." };
+  }
+
+  // verifyPassword runs in-process, so neither Better Auth's per-IP limiter nor
+  // the per-email hook sees it. Without this a stolen session cookie could
+  // guess the password here without limit.
+  const { allowed } = await checkRateLimit({
+    action: "email_change_password",
+    key: userId,
+    limit: 5,
+    windowMinutes: 15,
+  });
+  if (!allowed) {
+    return { error: "Too many attempts. Please try again later." };
   }
 
   try {

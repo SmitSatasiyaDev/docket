@@ -7,12 +7,15 @@ import { magicLink } from "better-auth/plugins/magic-link";
 import * as schema from "@/db/schema";
 import { audit } from "@/lib/audit";
 import { enforceAuthPolicy } from "@/lib/auth-policy";
+import { authRateLimitStorage } from "@/lib/auth-rate-limit-storage";
+import { AUTH_ADVANCED_IP_OPTIONS } from "@/lib/client-ip";
 import { db } from "@/lib/db";
 import { enqueueEmail } from "@/lib/email";
 import { magicLinkTemplate } from "@/lib/email/templates/magic-link";
 import { resetPasswordTemplate } from "@/lib/email/templates/reset-password";
 import { env } from "@/lib/env";
 import { getGoogleOAuthSettings } from "@/lib/integration-settings";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { getEmailBranding, getPlatformSettings } from "@/lib/settings";
 
 // Resolved once per process into the betterAuth() singleton, since Better Auth
@@ -126,13 +129,22 @@ export const auth = betterAuth({
       maxAge: 60,
     },
   },
+  // Better Auth's per-IP limiter (on in production only, its default) and the
+  // session `ip_address` read the client IP from a private header that
+  // app/api/auth/[...all]/route.ts sets from TRUSTED_PROXY_HOPS and always
+  // overwrites — never from the spoofable left-most X-Forwarded-For. Its
+  // default rules are kept; the counters live in Postgres so they survive a
+  // restart and are shared by every replica.
+  advanced: AUTH_ADVANCED_IP_OPTIONS,
+  rateLimit: { customStorage: authRateLimitStorage },
   hooks: {
-    // Refuse HTTP sign-up and enforce the admin-configured sign-in method
-    // toggles server-side — not just hiding the button in the UI — so a
-    // disabled method can't be used by posting directly to the API. The rules
-    // live in lib/auth-policy.ts so they can be tested in isolation.
+    // Refuse HTTP sign-up, enforce the admin-configured sign-in method toggles
+    // server-side — not just hiding the button in the UI — so a disabled
+    // method can't be used by posting directly to the API, and cap sign-in,
+    // magic-link and reset requests per email. The rules live in
+    // lib/auth-policy.ts so they can be tested in isolation.
     before: createAuthMiddleware((ctx) =>
-      enforceAuthPolicy(ctx, getPlatformSettings)
+      enforceAuthPolicy(ctx, getPlatformSettings, checkRateLimit)
     ),
   },
   databaseHooks: {

@@ -260,7 +260,7 @@ a magic-link-only account instead.
 
 ## Settings
 
-Only three settings are environment variables — everything else (email, sign-in,
+Only three settings are required environment variables — everything else (email, sign-in,
 notifications, file storage) can be set from inside the app instead: the setup wizard's
 skippable "Integrations" step, or **Admin → Integrations** afterward. Prefer env vars
 anyway (CI, a secrets manager, Kubernetes)? Every one below still works exactly as
@@ -275,6 +275,12 @@ The full annotated list is in [`.env.example`](.env.example) and
 | `DATABASE_URL` | PostgreSQL connection string |
 | `APP_SECRET` | Random secret used to sign sessions and customer links and to encrypt stored integration secrets. 32 characters minimum; Docket refuses to start with the sample value from `.env.example` and warns below 32. Changing it later signs everyone out, invalidates existing ticket links and makes saved integration secrets unreadable until re-entered. |
 | `NEXT_PUBLIC_APP_URL` | The public web address of your install, for example `https://support.yourco.com`. Every email link is built from it. |
+
+**Reverse proxy (optional)**
+
+| Variable | What it is |
+|----------|------------|
+| `TRUSTED_PROXY_HOPS` | How many reverse proxies in front of Docket add to `X-Forwarded-For`. Rate limits (ticket form, customer replies, sign-in) are keyed by the address the outermost trusted proxy saw. Defaults to `1`, right for one proxy such as nginx, Caddy or Traefik, including the one built into Dokploy or Coolify. Use `2` with a CDN in front of the proxy. Use `0` only if Docket is exposed directly to the internet: no address can be trusted then, so per-IP limits share one bucket and per-account limits do the protecting. Setting it too low behind a CDN limits every visitor as one address; too high lets a client spoof its address. See [docs/deployment-and-zammad-migration.md](docs/deployment-and-zammad-migration.md#6-put-a-reverse-proxy-in-front-tls). |
 
 **Email (optional)**
 

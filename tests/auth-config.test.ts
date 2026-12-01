@@ -25,4 +25,25 @@ describe("lib/auth.ts", () => {
       true
     );
   });
+
+  it("reads the client IP only from the private header the route handler sets", async () => {
+    const { auth } = await import("@/lib/auth");
+    const { CLIENT_IP_HEADER } = await import("@/lib/client-ip");
+
+    expect(auth.options.advanced?.ipAddress?.ipAddressHeaders).toEqual([
+      CLIENT_IP_HEADER,
+    ]);
+    expect(auth.options.advanced?.ipAddress?.disableIpTracking).toBeFalsy();
+  });
+
+  it("keeps the rate limiter on its production default, with Postgres-backed counters", async () => {
+    const { auth } = await import("@/lib/auth");
+    const { authRateLimitStorage } = await import(
+      "@/lib/auth-rate-limit-storage"
+    );
+
+    // `enabled` unset means Better Auth's default: on in production only.
+    expect(auth.options.rateLimit).not.toHaveProperty("enabled");
+    expect(auth.options.rateLimit?.customStorage).toBe(authRateLimitStorage);
+  });
 });

@@ -48,6 +48,23 @@ vi.mock("@/lib/audit", () => ({
   },
 }));
 vi.mock("@/lib/auth", () => ({ auth: testAuth }));
+// The shared Postgres counter, replaced by one with the same contract: every
+// call increments, refused past the limit.
+const limitCounts = new Map<string, number>();
+const limitCalls: { action: string; key: string }[] = [];
+vi.mock("@/lib/rate-limit", () => ({
+  checkRateLimit: async (opts: {
+    action: string;
+    key: string;
+    limit: number;
+  }) => {
+    limitCalls.push({ action: opts.action, key: opts.key });
+    const bucket = `${opts.action}:${opts.key}`;
+    const count = (limitCounts.get(bucket) ?? 0) + 1;
+    limitCounts.set(bucket, count);
+    return { allowed: count <= opts.limit };
+  },
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => requestHeaders }));
 
@@ -153,6 +170,8 @@ async function emailOf(id: string) {
 beforeEach(() => {
   sent.length = 0;
   audits.length = 0;
+  limitCounts.clear();
+  limitCalls.length = 0;
 });
 
 describe("email change with the current password (SMTP not configured)", () => {
@@ -226,5 +245,48 @@ describe("email change with the current password (SMTP not configured)", () => {
     await change({ email: "new@example.com", currentPassword: PASSWORD });
 
     expect(sent).toEqual([]);
+  });
+});
+
+describe("password guessing through the email-change form", () => {
+  // auth.api.verifyPassword is called in-process, so Better Auth's own limiter
+  // and the per-email hook never see it; this is the only brake on it.
+  it("refuses the 6th attempt in a window, even with the right password", async () => {
+    await seedUser({ withPassword: true });
+
+    for (let i = 0; i < 5; i++) {
+      const wrong = await change({
+        email: "new@example.com",
+        currentPassword: "not-the-password",
+      });
+      expect(wrong.error).toMatch(/incorrect/i);
+    }
+    const sixth = await change({
+      email: "new@example.com",
+      currentPassword: PASSWORD,
+    });
+
+    expect(sixth.error).toMatch(/too many attempts/i);
+    expect(sixth.success).toBeUndefined();
+    expect((await emailOf("u1"))?.email).toBe("old@example.com");
+    expect(audits).toEqual([]);
+  });
+
+  it("counts per user", async () => {
+    await seedUser({ withPassword: true });
+
+    await change({ email: "new@example.com", currentPassword: "nope" });
+
+    expect(limitCalls).toEqual([
+      { action: "email_change_password", key: "u1" },
+    ]);
+  });
+
+  it("does not count a form submitted without a password", async () => {
+    await seedUser({ withPassword: true });
+
+    await change({ email: "new@example.com" });
+
+    expect(limitCalls).toEqual([]);
   });
 });

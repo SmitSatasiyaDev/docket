@@ -143,6 +143,45 @@ The `app` container only `expose`s port 3000 (not published to the host).
 Put Nginx or Caddy in front for TLS termination and proxy to `:3000`, then
 point `NEXT_PUBLIC_APP_URL` in `.env` at the final public HTTPS URL.
 
+### 6.1 Tell Docket how many proxies there are (`TRUSTED_PROXY_HOPS`)
+
+Rate limits on the customer routes (ticket form, comment, close, reopen,
+my-tickets) and on sign-in are keyed by client IP. A reverse proxy **appends**
+the address it saw to `X-Forwarded-For`, so the left-most entry is whatever the
+client chose to send; only entries added by your own proxies can be trusted.
+`TRUSTED_PROXY_HOPS` is how many proxies add to that header. Docket takes the
+entry that many places from the right: the address the outermost trusted proxy
+saw. A shorter list falls back to its first entry.
+
+| Setup | `TRUSTED_PROXY_HOPS` |
+|-------|----------------------|
+| One reverse proxy in front (nginx, Caddy, Traefik, or the one built into Dokploy or Coolify) | `1`, the default |
+| A CDN in front of your reverse proxy | `2` |
+| Docket exposed directly to the internet, no proxy | `0` |
+
+- **Too low** (for example `1` behind a CDN) rate-limits every visitor under
+  the CDN's address, so one heavy user can lock everyone out of the ticket
+  form. **Too high** (the default `1` with no proxy) lets a client send its own
+  `X-Forwarded-For` and pick the address it is limited under, which defeats the
+  per-IP limits.
+- **`0`** means no header is trusted. Next.js only fills `X-Forwarded-For` from
+  the socket when the client sent none, and route handlers cannot read the
+  socket address otherwise, so there is no trustworthy address to read. Every
+  caller shares one bucket per limit, and the per-account limits
+  (per email on sign-in, magic link and password reset; per user on the
+  email-change password check) are what protect sign-in. Prefer putting a proxy
+  in front.
+- `X-Real-IP` is ignored: some proxies set it, others leave a client-supplied
+  value in place. Your proxy must send `X-Forwarded-For`, which the standard
+  ones do.
+- Better Auth's own limiter and the session IP shown on the profile page use
+  the same address; `app/api/auth/[...all]/route.ts` hands it over in a private
+  header it always overwrites.
+- The counters live in Postgres (`rate_limit_hits`), so limits survive restarts
+  and are shared by every replica.
+
+### 6.2 Changing the public URL
+
 If you change `NEXT_PUBLIC_APP_URL` after the first build, you must rebuild
 (not just restart) for it to take effect:
 

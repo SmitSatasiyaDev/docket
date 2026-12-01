@@ -24,6 +24,10 @@ Anything needing manual work on upgrade is called out under **Upgrade notes**.
 - **Setting a first password from the profile page needs a fresh session.** **Set a password** gave any session holder a setup link, even for an account that already had a password. It now refuses if a password exists, and refuses a session older than Better Auth's `freshAge` (24 hours): the user is asked to sign out and sign in again.
 - **Password resets and admin-set passwords end sessions.** `emailAndPassword.revokeSessionsOnPasswordReset` is now on, so a completed reset signs the user out everywhere (the reset page signs them straight back in on the device they used). Setting a user's password from **Admin → Users** deletes that user's sessions too, keeping the admin's current session when they set their own password. Better Auth's cookie cache can still serve a revoked session for up to 60 seconds.
 - **Weak `APP_SECRET` is refused.** Docket refuses to start with the placeholder secrets published in `.env.example` and the Dockerfile, and logs a warning for a secret shorter than 32 characters. See the upgrade note below; `next build` is unaffected. The Dockerfile's build-stage placeholder is not inherited by the runtime image.
+- **Rate limits can no longer be bypassed by rotating `X-Forwarded-For`.** The per-IP limits on ticket submission (which also sends confirmation email), customer comment, close and reopen, and my-tickets send used the left-most `X-Forwarded-For` entry, which a client controls behind a proxy that appends. The client IP is now counted from the right by the new `TRUSTED_PROXY_HOPS` setting (default `1`), `X-Real-IP` is no longer read, and one helper (`lib/client-ip.ts`) is the only place an IP is derived.
+- **Sign-in, magic-link and password-reset limits now hold.** Better Auth had no rate-limit settings, so it used an in-memory counter (reset on every restart, multiplied by the number of replicas) keyed on the same spoofable header, which allowed unlimited password guessing and magic-link or reset mail-bombing. Better Auth now reads the same trusted IP, through a private header that `app/api/auth/[...all]/route.ts` always overwrites, and keeps its counters in the existing `rate_limit_hits` table, so they survive restarts and are shared across replicas. Its default rules are unchanged and, as before, only apply in production.
+- **Per-account limits on sign-in, magic link and reset.** Over HTTP, sign-in is limited to 10 attempts per email per 15 minutes, and magic-link and password-reset requests to 5 each. They count whether or not the account exists and answer the same way, so they reveal nothing about who has one. Because attempts are counted, someone can lock a known address out of password sign-in for up to 15 minutes by guessing at it; magic link and Google sign-in are unaffected.
+- **The no-SMTP email change no longer allows unlimited password guesses.** Checking the current password there ran in-process, outside every limiter. It is now limited to 5 attempts per user per 15 minutes.
 
 ### Upgrade notes
 
@@ -43,6 +47,14 @@ Anything needing manual work on upgrade is called out under **Upgrade notes**.
 - Changing your email on the profile page now needs proof (see Security). With SMTP configured
   it sends a confirmation link to the new address, so the new address must be able to receive
   mail.
+- **Set `TRUSTED_PROXY_HOPS` to match your setup.** The default `1` fits one reverse proxy
+  (nginx, Caddy, Traefik, Dokploy, Coolify). With a CDN in front of the proxy set `2`, otherwise
+  every visitor is limited as the CDN's address. If Docket is exposed directly to the internet
+  with no proxy, set `0`: with the default `1` a client can still send its own
+  `X-Forwarded-For` and pick its address, so per-IP limits stay bypassable. With `0` no address
+  is trusted, every caller shares one bucket per per-IP limit, and the per-account limits are
+  what protect sign-in. The variable is read at startup, so restart after changing it. See
+  `docs/deployment-and-zammad-migration.md`. No database migration is needed.
 
 ## [0.9.0] - 2026-11-27
 

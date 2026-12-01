@@ -13,6 +13,15 @@ const envSchema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
     .default("development"),
+  // How many reverse proxies in front of Docket append to X-Forwarded-For. The
+  // client IP behind every per-IP rate limit is counted from the right of that
+  // header by this many entries — see lib/client-ip.ts. 1 = one proxy (Traefik,
+  // nginx, Caddy), 2 = CDN plus proxy, 0 = Docket is exposed directly and the
+  // header is not trusted at all. A blank value falls back to 1.
+  TRUSTED_PROXY_HOPS: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.coerce.number().int().min(0).default(1)
+  ),
   SMTP_HOST: optionalString,
   SMTP_PORT: z.preprocess(
     (v) => (v ? Number(v) : undefined),

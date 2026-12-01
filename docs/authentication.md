@@ -143,11 +143,40 @@ An admin can add a new agent/admin from **`/admin/users`** ("Add User") instead 
 
 ### Magic Link Rules
 
-- Valid for **15 minutes**.
-- Single-use — invalidated immediately after the session is created.
-- If a new link is requested while a previous one is valid, the old link is invalidated.
-- Rate limited: max **5 requests** per email per 15 minutes (Better Auth built-in).
+- Valid for **5 minutes** (300 seconds, Better Auth's default; `lib/auth.ts` does not override `expiresIn`).
+- Single-use — consumed when the link is opened, before the session is created.
+- Requesting a new link does **not** invalidate earlier ones: every request stores its own token, and each stays valid until it is used or expires. (Better Auth's magic-link plugin never looks for a previous token.)
+- Rate limited, see [Rate limiting](#rate-limiting) below: **5 requests per email per 15 minutes** (Docket), plus **5 per IP per minute** on `/sign-in/magic-link` and `/magic-link/verify` (Better Auth's plugin default).
 - **Unverified accounts are reset on sign-in.** If the user a magic link resolves to has `email_verified = false`, Better Auth (1.6.22 and later) deletes every `account` row of that user (the password and any Google link), deletes all their sessions, and only then sets `email_verified = true` and signs them in. A magic link proves control of the mailbox, so nothing created before that proof is trusted. Accounts Docket creates itself (setup wizard, `pnpm create:admin`, the Zammad user migration, **Add User**) are written with `email_verified = true`. The profile email change (see [Changing Your Email](#changing-your-email-profile)) also always leaves `email_verified = true`: a change that cleared it would make the user's next magic-link sign-in delete their password and Google link. `tests/better-auth-integration.test.ts` runs the real library to pin both halves of this.
+
+### Rate limiting
+
+Three layers, all counting in Postgres (`rate_limit_hits`, `lib/rate-limit.ts`) so limits survive restarts and are shared by every replica. Windows are fixed and aligned to the clock, so a burst straddling a boundary can reach up to twice a limit.
+
+**1. Per IP, Better Auth's own limiter.** Its default rules are unchanged, and like every Better Auth default it is on **in production only** (`NODE_ENV=production`):
+
+| Path | Limit |
+|------|-------|
+| `/sign-in/*` (password, social), `/sign-up/*`, `/change-password`, `/change-email` | 3 per 10 seconds |
+| `/request-password-reset` | 3 per 60 seconds |
+| `/sign-in/magic-link`, `/magic-link/verify` (the magic-link plugin's own rule) | 5 per 60 seconds |
+| everything else under `/api/auth` | 100 per 10 seconds |
+
+A refused request gets `429` with `{ "message": "Too many requests. Please try again later." }`. `lib/auth-rate-limit-storage.ts` is the `rateLimit.customStorage` that keeps these counters in `rate_limit_hits` instead of Better Auth's in-memory map (which resets on restart and is multiplied by the number of replicas). A custom storage was chosen over Better Auth's `database` storage because it needs no extra table or migration and reuses the existing prune job.
+
+**2. Per email, Docket's `hooks.before`** (`enforceAuthPolicy` in `lib/auth-policy.ts`, constants in `AUTH_EMAIL_LIMITS`). HTTP calls only: in-process `auth.api.*` calls carry no `ctx.request` and are exempt.
+
+| Endpoint | Limit per email (trimmed, lower-cased) |
+|----------|----------------------------------------|
+| `POST /sign-in/email` | 10 per 15 minutes |
+| `POST /sign-in/magic-link` | 5 per 15 minutes |
+| `POST /request-password-reset` | 5 per 15 minutes |
+
+An attempt counts whether or not the account exists, and a refused one gets the same `429` (`"Too many attempts. Please try again later."`) either way, so the limit cannot be used to find out who has an account. The login, forgot-password and magic-link forms show the response's `message` as their error. Because attempts count, anyone can use up a known address's 10 password attempts and lock it out of password sign-in for the rest of the window (magic link and Google are unaffected). Disabled methods answer `403` before anything is counted.
+
+The profile's no-SMTP email change checks the current password in-process, outside both layers above, so `changeEmailAction` has its own limit: **5 attempts per user per 15 minutes**.
+
+**3. Which IP.** Layer 1 and the customer-facing limits (ticket form, comment, close, reopen, my-tickets send) all use one helper, `getClientIp` in `lib/client-ip.ts`. Behind a reverse proxy the left-most `X-Forwarded-For` entry is client-controlled, so the address is counted from the **right** by `TRUSTED_PROXY_HOPS` (default `1`; `2` with a CDN in front of the proxy; `0` when Docket is exposed directly, which trusts no header and puts every caller in one shared bucket, so only the per-email limits protect sign-in). `X-Real-IP` is ignored. `app/api/auth/[...all]/route.ts` copies the result into a private `x-docket-client-ip` header, replacing whatever the client sent, and `advanced.ipAddress.ipAddressHeaders` in `lib/auth.ts` tells Better Auth to read only that header, which also puts the trusted address in each session's `ip_address`. See [deployment-and-zammad-migration.md § 6.1](./deployment-and-zammad-migration.md#61-tell-docket-how-many-proxies-there-are-trusted_proxy_hops).
 
 ### Session Rules
 
@@ -270,7 +299,7 @@ verification
 +-- id                text PK
 +-- identifier        text  ← email address
 +-- value             text  ← hashed magic link token
-+-- expires_at        timestamp (15 min from creation)
++-- expires_at        timestamp (magic link: 5 min from creation)
 +-- created_at
 
 platform_settings (db/schema/settings.ts — not a Better Auth table)
@@ -289,17 +318,17 @@ platform_settings (db/schema/settings.ts — not a Better Auth table)
 |---------|-----------|
 | Customer ticket enumeration | Per-ticket cuid2 token in URL — not guessable |
 | Internal notes leak | Stripped server-side before any customer response |
-| Magic link abuse | Rate limit: 5 requests per 15 min per email |
+| Magic link abuse | Rate limits: 5 requests per email per 15 min (Docket) and 5 per IP per minute (Better Auth); links last 5 min and are single-use — see [Rate limiting](#rate-limiting) |
 | Email enumeration | Magic link always returns same response |
 | Session hijacking | Database-backed sessions; token hashed in DB |
 | CSRF | Better Auth handles CSRF on all POST routes |
 | Token reuse | Magic links are single-use |
 | Deactivated users | Sessions revoked on deactivation; every agent-session check also rejects `user.banned`, so an old cookie gets no ticket-API access (see `docs/permission-model.md`). A just-banned user can be served from the 60 s cookie cache for up to a minute |
 | Disabled sign-in methods bypassed via direct API call | `lib/auth.ts`'s `hooks.before` middleware rejects `/sign-in/email`, `/sign-in/magic-link`, `/sign-in/social`, `/request-password-reset`, `/reset-password` server-side when the matching `platform_settings` toggle is off — not just a hidden UI button |
-| Password brute-forcing | Better Auth's built-in rate limiting (on by default in production); 8-character minimum |
+| Password brute-forcing | Per IP: Better Auth's limiter (production only), 3 sign-ins per 10 s, counted in Postgres on a trusted IP (`TRUSTED_PROXY_HOPS`, not the spoofable `X-Forwarded-For`). Per account: 10 attempts per email per 15 min, and 5 current-password checks per user per 15 min on the profile email change. 8-character minimum |
 | Open password sign-up / staff email enumeration via `POST /api/auth/sign-up/email` | `lib/auth-policy.ts` rejects that path with `403` for any HTTP call (`ctx.request` set) before the endpoint runs; in-process `auth.api.signUpEmail` calls are unaffected |
 | Locking out all sign-in | The settings API and UI both refuse to disable the last remaining enabled method |
-| Reset link abuse | Rate limited like magic link; single-use; 1-hour expiry; same generic response whether or not the email exists |
+| Reset link abuse | Rate limited: 5 requests per email per 15 min (Docket) and 3 per IP per minute (Better Auth); single-use; 1-hour expiry; same generic response whether or not the email exists |
 | Password-setup link guessing | Token minted the same unguessable way as customer ticket tokens (`createId()`, cuid2) — see `lib/password-setup-token.ts` |
 | Account takeover through a stolen session cookie | The cookie alone cannot add a password (**Set a password** needs no existing password *and* a session under 24 h old), cannot change the email (needs the new inbox, or the current password when SMTP is off), and a password reset or admin-set password ends all sessions |
 | Email-change confirmation link abuse | Token is 256-bit random, stored only as a SHA-256 hash, single-use (claimed by deletion in a transaction), expires in 24 h, spent only by a POST (never by the page's GET, which mail scanners prefetch), and the old address is notified |

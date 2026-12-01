@@ -11,6 +11,10 @@ const ALL_ON: PolicySettings = {
   googleLoginEnabled: true,
 };
 
+// The per-email limits have their own file (auth-email-rate-limit.test.ts);
+// here the limiter never refuses.
+const NO_LIMIT = async () => ({ allowed: true });
+
 const HTTP_REQUEST = new Request("http://localhost/api/auth/sign-up/email", {
   method: "POST",
 });
@@ -23,7 +27,10 @@ async function run(
   ctx: { path: string; request?: Request },
   getSettings = settings()
 ) {
-  return { result: await enforceAuthPolicy(ctx, getSettings), getSettings };
+  return {
+    result: await enforceAuthPolicy(ctx, getSettings, NO_LIMIT),
+    getSettings,
+  };
 }
 
 async function forbidden(promise: Promise<unknown>) {
@@ -42,7 +49,8 @@ describe("sign-up", () => {
     await forbidden(
       enforceAuthPolicy(
         { path: "/sign-up/email", request: HTTP_REQUEST },
-        getSettings
+        getSettings,
+        NO_LIMIT
       )
     );
   });
@@ -52,7 +60,8 @@ describe("sign-up", () => {
     await forbidden(
       enforceAuthPolicy(
         { path: "/sign-up/email", request: HTTP_REQUEST },
-        getSettings
+        getSettings,
+        NO_LIMIT
       )
     );
     expect(getSettings).not.toHaveBeenCalled();

@@ -57,7 +57,13 @@ function createTestAuth(onMagicLink?: (token: string) => void) {
     session: { cookieCache: { enabled: true, maxAge: 60 } },
     hooks: {
       before: createAuthMiddleware((ctx) =>
-        enforceAuthPolicy(ctx, async () => ALL_ON)
+        enforceAuthPolicy(
+          ctx,
+          async () => ALL_ON,
+          async () => ({
+            allowed: true,
+          })
+        )
       ),
     },
   });
