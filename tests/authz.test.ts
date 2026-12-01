@@ -157,4 +157,37 @@ describe("the *FromRequest helpers", () => {
     });
     expect(getSession).not.toHaveBeenCalled();
   });
+
+  it("decodes the percent-encoded name and email the proxy sends", async () => {
+    const { getSessionUserFromRequest } = await import("@/lib/authz");
+    const request = new Request("http://localhost/api/users", {
+      headers: {
+        "x-user-id": "u1",
+        "x-user-name": encodeURIComponent("张伟\nSecond"),
+        "x-user-email": encodeURIComponent("jané@example.com"),
+        "x-user-role": "agent",
+      },
+    });
+    expect(getSessionUserFromRequest(request)).toEqual({
+      id: "u1",
+      name: "张伟\nSecond",
+      email: "jané@example.com",
+      role: "agent",
+    });
+  });
+
+  it("falls back to the raw value when a header is not valid percent-encoding", async () => {
+    const { getSessionUserFromRequest } = await import("@/lib/authz");
+    const request = new Request("http://localhost/api/users", {
+      headers: {
+        "x-user-id": "u1",
+        "x-user-name": "100%",
+        "x-user-role": "agent",
+      },
+    });
+    expect(getSessionUserFromRequest(request)).toMatchObject({
+      name: "100%",
+      email: "",
+    });
+  });
 });

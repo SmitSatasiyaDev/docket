@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 import { ADMIN_ROLE, AGENT_ROLE } from "@/config/platform";
 import { auth } from "@/lib/auth";
+import { decodeIdentityHeader } from "@/lib/identity-headers";
 
 // Direct session lookup — only use on non-middleware-protected routes (login, post-auth, landing page).
 // Proxy-protected pages should use getSessionUser() instead (cached per request).
@@ -90,8 +91,9 @@ export function getSessionUserFromRequest(
   }
   return {
     id,
-    name: request.headers.get("x-user-name") ?? "",
-    email: request.headers.get("x-user-email") ?? "",
+    // The proxy percent-encodes these two (see lib/identity-headers.ts).
+    name: decodeIdentityHeader(request.headers.get("x-user-name") ?? ""),
+    email: decodeIdentityHeader(request.headers.get("x-user-email") ?? ""),
     role: request.headers.get("x-user-role") ?? "",
   };
 }

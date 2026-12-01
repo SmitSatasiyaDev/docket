@@ -62,3 +62,39 @@ describe("proxy admin-only branch", () => {
     expect(res.headers.get("x-middleware-next")).toBe("1");
   });
 });
+
+describe("proxy identity headers", () => {
+  // NextResponse.next({ request: { headers } }) reports the overridden request
+  // headers on the response as x-middleware-request-<name>.
+  async function forward(name: string, email: string) {
+    const { proxy } = await import("../proxy");
+    const { auth } = await import("@/lib/auth");
+    vi.mocked(auth.api.getSession).mockResolvedValue({
+      session: { id: "s" },
+      user: { id: "u", name, email, role: "agent", banned: false },
+    } as never);
+    const { NextRequest } = await import("next/server");
+    return proxy(new NextRequest("http://localhost/tickets"));
+  }
+
+  it.each([
+    ["张伟"],
+    ["Иван"],
+    ["Łukasz"],
+    ["Sam 🚀"],
+    ["line one\nline two"],
+  ])("does not throw for the name %j and forwards it encoded", async (name) => {
+    const res = await forward(name, "user@example.com");
+    expect(res.headers.get("x-middleware-next")).toBe("1");
+    expect(res.headers.get("x-middleware-request-x-user-name")).toBe(
+      encodeURIComponent(name)
+    );
+  });
+
+  it("forwards the email encoded too", async () => {
+    const res = await forward("Jane", "jané+tag@example.com");
+    expect(res.headers.get("x-middleware-request-x-user-email")).toBe(
+      encodeURIComponent("jané+tag@example.com")
+    );
+  });
+});
