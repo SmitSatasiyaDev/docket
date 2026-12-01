@@ -32,8 +32,11 @@ export async function POST(request: NextRequest) {
   }
 
   const session = await auth.api.getSession({ headers: request.headers });
+  // A banned agent is treated as a non-agent: no ticket list, no bell channel,
+  // and ticket channels only via a valid customer token, like any visitor.
   const isAgent =
     !!session?.user &&
+    !session.user.banned &&
     (session.user.role === AGENT_ROLE || session.user.role === ADMIN_ROLE);
 
   if (channel === "private-tickets") {

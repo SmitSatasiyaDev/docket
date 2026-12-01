@@ -24,7 +24,8 @@ export async function getVerifiedSession() {
 
 export async function requireSession() {
   const session = await getCurrentSession();
-  if (!session) {
+  // A banned user's older session cookie still resolves; treat it as signed out.
+  if (!session || session.user.banned) {
     redirect("/login");
   }
   return session;

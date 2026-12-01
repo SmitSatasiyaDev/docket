@@ -19,7 +19,11 @@ const MAX_TAG_LENGTH = 50;
 // instead of the header-based requireAdminFromRequest helper.
 async function requireAdminSession(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user || session.user.role !== ADMIN_ROLE) {
+  if (
+    !session?.user ||
+    session.user.banned ||
+    session.user.role !== ADMIN_ROLE
+  ) {
     return null;
   }
   return session;

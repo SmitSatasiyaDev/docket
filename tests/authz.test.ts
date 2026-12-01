@@ -92,6 +92,27 @@ describe("getSessionUser", () => {
   });
 });
 
+describe("requireSession", () => {
+  it("redirects to /login when there is no session", async () => {
+    getSession.mockResolvedValue(null);
+    const { requireSession } = await import("@/lib/authz");
+    await expect(requireSession()).rejects.toThrow("REDIRECT:/login");
+  });
+
+  it("redirects a banned user to /login like the no-session case", async () => {
+    getSession.mockResolvedValue(sessionFor({ banned: true }));
+    const { requireSession } = await import("@/lib/authz");
+    await expect(requireSession()).rejects.toThrow("REDIRECT:/login");
+  });
+
+  it("returns the full session for a valid user", async () => {
+    const session = sessionFor({ role: "agent" });
+    getSession.mockResolvedValue(session);
+    const { requireSession } = await import("@/lib/authz");
+    expect(await requireSession()).toBe(session);
+  });
+});
+
 describe("requireAdmin", () => {
   it("redirects to /login when forged admin headers carry no session", async () => {
     getSession.mockResolvedValue(null);

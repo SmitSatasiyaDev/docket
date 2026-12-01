@@ -44,6 +44,7 @@ export async function PATCH(
   let ticket;
   if (
     session?.user &&
+    !session.user.banned &&
     (session.user.role === "agent" || session.user.role === "admin")
   ) {
     [ticket] = await db

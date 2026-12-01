@@ -8,7 +8,12 @@ import { auth } from "@/lib/auth";
 export async function getTicketAgent(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
   const role = session?.user.role;
-  if (!(session?.user && (role === AGENT_ROLE || role === ADMIN_ROLE))) {
+  // A banned user's older session cookie still resolves; it counts as no
+  // session. (Better Auth's 60s cookie cache can still serve a just-banned user.)
+  if (
+    !(session?.user && (role === AGENT_ROLE || role === ADMIN_ROLE)) ||
+    session.user.banned
+  ) {
     return null;
   }
   return {

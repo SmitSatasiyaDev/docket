@@ -26,7 +26,7 @@ import {
 
 async function requireAgentSession(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user) {
+  if (!session?.user || session.user.banned) {
     return null;
   }
   if (session.user.role !== "agent" && session.user.role !== "admin") {
@@ -332,7 +332,11 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user || session.user.role !== ADMIN_ROLE) {
+  if (
+    !session?.user ||
+    session.user.banned ||
+    session.user.role !== ADMIN_ROLE
+  ) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });
   }
 

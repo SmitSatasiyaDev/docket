@@ -16,6 +16,7 @@ export async function DELETE(
   const session = await auth.api.getSession({ headers: request.headers });
   if (
     !session?.user ||
+    session.user.banned ||
     (session.user.role !== "agent" && session.user.role !== "admin")
   ) {
     return NextResponse.json({ error: "Unauthorized." }, { status: 401 });

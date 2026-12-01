@@ -16,7 +16,7 @@ import { resolveMergedTicketId } from "@/lib/tickets/merge";
 
 async function requireAgentSession(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user) {
+  if (!session?.user || session.user.banned) {
     return null;
   }
   if (session.user.role !== "agent" && session.user.role !== "admin") {

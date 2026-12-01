@@ -268,7 +268,7 @@ platform_settings (db/schema/settings.ts — not a Better Auth table)
 | Session hijacking | Database-backed sessions; token hashed in DB |
 | CSRF | Better Auth handles CSRF on all POST routes |
 | Token reuse | Magic links are single-use |
-| Deactivated users | Sessions revoked immediately on deactivation |
+| Deactivated users | Sessions revoked on deactivation; every agent-session check also rejects `user.banned`, so an old cookie gets no ticket-API access (see `docs/permission-model.md`). A just-banned user can be served from the 60 s cookie cache for up to a minute |
 | Disabled sign-in methods bypassed via direct API call | `lib/auth.ts`'s `hooks.before` middleware rejects `/sign-in/email`, `/sign-in/magic-link`, `/sign-in/social`, `/request-password-reset`, `/reset-password` server-side when the matching `platform_settings` toggle is off — not just a hidden UI button |
 | Password brute-forcing | Better Auth's built-in rate limiting (on by default in production); 8-character minimum |
 | Open password sign-up / staff email enumeration via `POST /api/auth/sign-up/email` | `lib/auth-policy.ts` rejects that path with `403` for any HTTP call (`ctx.request` set) before the endpoint runs; in-process `auth.api.signUpEmail` calls are unaffected |

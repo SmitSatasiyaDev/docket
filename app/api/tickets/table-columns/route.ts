@@ -17,7 +17,7 @@ const KNOWN_IDS = new Set<string>(CUSTOMIZABLE_COLUMNS.map((c) => c.id));
 // requireAgentFromRequest helper, which only works for matcher-covered paths.
 async function requireAgentSession(request: NextRequest) {
   const session = await auth.api.getSession({ headers: request.headers });
-  if (!session?.user) {
+  if (!session?.user || session.user.banned) {
     return null;
   }
   if (session.user.role !== AGENT_ROLE && session.user.role !== ADMIN_ROLE) {

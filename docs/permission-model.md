@@ -86,6 +86,21 @@ if (!['agent', 'admin'].includes(session.user.role)) {
 }
 ```
 
+### Banned (deactivated) users
+
+Better Auth's admin plugin only blocks a banned user from creating a **new** session; a session cookie issued before the ban still resolves through `auth.api.getSession`. Every place that decides "is this a valid agent session?" therefore also checks `session.user.banned` and treats a banned user exactly like a missing session, returning the same response that site already returns for one, so no caller sees a new status code:
+
+| Place | Response for a banned user |
+|-------|---------------------------|
+| `getTicketAgent()` (`lib/tickets/agent-session.ts`: ticket merge, split, links) | `null`, so the route returns its usual `401` |
+| Inline checks in `app/api/tickets/**` (ticket `GET`/`PATCH`/`DELETE`, `draft`, `drafts`, `custom-fields`, `tags`, `attachments`, `bulk`, `table-columns`) and `app/api/tags` | `401 { error: "Unauthorized." }` |
+| `requireSession()` (`lib/authz.ts`, profile page and `app/actions/profile.ts`) | redirect to `/login`, as for no session |
+| `POST /api/pusher/auth` | treated as a non-agent: `403` for `private-tickets` and `private-user-*`; ticket channels only with a valid customer token |
+
+Routes that serve both agents and customers (`PATCH /api/tickets/[id]/close` and `reopen`, `POST /api/tickets/[id]/comments`, and the ticket channels of `/api/pusher/auth`) keep their customer-token flow unchanged. Only the agent-session branch gained the check, so a banned agent no longer qualifies as an agent: with no token they get the `401` (or `403` for Pusher) a non-agent gets, and with a valid customer token they are handled as that customer, exactly as any anonymous visitor holding the token would be.
+
+**Remaining window:** `session.cookieCache.maxAge` is 60 seconds (`lib/auth.ts`), so `getSession` can serve a signed cookie blob from before the ban for up to 60 s without re-reading the database. Banning a user also deletes their sessions (`PATCH /api/users/[id]`, Orbit), which ends access once that cache expires. The cache is intentionally left on to avoid a database round trip on every request.
+
 ### Admin-Only Routes
 
 ```typescript
