@@ -1,200 +1,304 @@
+import { createServer, request as httpRequest } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLIENT_IP_HEADER,
   getClientIp,
+  PEER_IP_HEADER,
   resolveClientIp,
+  UNKNOWN_CLIENT_IP,
   withTrustedClientIp,
 } from "@/lib/client-ip";
+import { normalizePeerAddress, stampPeerIp } from "../server.mjs";
 
 // Every per-IP rate limit (ticket form, customer comment/close/reopen,
 // my-tickets, Better Auth's own limiter) is keyed by this value. If it returns
 // the same thing for everyone, one abuser locks out every customer; if it
 // trusts a part of X-Forwarded-For the client controls, an abuser rotates it
-// freely. A reverse proxy APPENDS the address it saw, so the entry to trust is
-// counted from the right, by the number of proxies in front of Docket.
+// freely.
+//
+// server.mjs records the TCP peer in `x-docket-peer-ip`. Only when that peer is
+// a private/loopback address (a reverse proxy on the same machine or Docker
+// network) is X-Forwarded-For read at all, and then from the right, skipping
+// our own proxies.
 
 function headersWith(entries: Record<string, string>): Headers {
   return new Headers(entries);
 }
 
-describe("resolveClientIp with one proxy (the default)", () => {
-  it("returns the single entry a proxy that replaces the header sends", () => {
-    expect(
-      resolveClientIp(headersWith({ "x-forwarded-for": "203.0.113.7" }), 1)
-    ).toBe("203.0.113.7");
+function viaPeer(peer: string, forwardedFor?: string): Headers {
+  return headersWith({
+    [PEER_IP_HEADER]: peer,
+    ...(forwardedFor === undefined ? {} : { "x-forwarded-for": forwardedFor }),
   });
+}
 
-  it("takes the right-most entry, which the proxy appended", () => {
-    expect(
-      resolveClientIp(
-        headersWith({ "x-forwarded-for": "198.51.100.99, 203.0.113.7" }),
-        1
-      )
-    ).toBe("203.0.113.7");
-  });
-
-  it("ignores any number of client-supplied left-most entries", () => {
-    expect(
-      resolveClientIp(
-        headersWith({
-          "x-forwarded-for": "1.1.1.1, 2.2.2.2, 3.3.3.3, 203.0.113.7",
-        }),
-        1
-      )
-    ).toBe("203.0.113.7");
-  });
-
-  it("trims whitespace around entries", () => {
-    expect(
-      resolveClientIp(
-        headersWith({ "x-forwarded-for": "  9.9.9.9 ,   203.0.113.7  " }),
-        1
-      )
-    ).toBe("203.0.113.7");
-  });
-
-  it("skips empty entries so a stray comma cannot shift the index", () => {
-    expect(
-      resolveClientIp(
-        headersWith({ "x-forwarded-for": "9.9.9.9,, 203.0.113.7" }),
-        1
-      )
-    ).toBe("203.0.113.7");
-  });
-
-  it("handles IPv6 addresses", () => {
-    expect(
-      resolveClientIp(
-        headersWith({ "x-forwarded-for": "9.9.9.9, 2001:db8::1" }),
-        1
-      )
-    ).toBe("2001:db8::1");
-  });
-
-  it("ignores x-real-ip, which a client can set behind a proxy that leaves it alone", () => {
-    expect(
-      resolveClientIp(
-        headersWith({
-          "x-forwarded-for": "203.0.113.7",
-          "x-real-ip": "6.6.6.6",
-        }),
-        1
-      )
-    ).toBe("203.0.113.7");
-    expect(resolveClientIp(headersWith({ "x-real-ip": "6.6.6.6" }), 1)).toBe(
-      "unknown"
-    );
-  });
-
-  it("returns unknown when the header is missing, empty or blank", () => {
-    expect(resolveClientIp(headersWith({}), 1)).toBe("unknown");
-    expect(resolveClientIp(headersWith({ "x-forwarded-for": "" }), 1)).toBe(
-      "unknown"
-    );
-    expect(resolveClientIp(headersWith({ "x-forwarded-for": " , " }), 1)).toBe(
-      "unknown"
-    );
-  });
-});
-
-describe("resolveClientIp with two proxies (CDN plus proxy)", () => {
-  it("returns the address the outer proxy saw", () => {
-    expect(
-      resolveClientIp(
-        headersWith({ "x-forwarded-for": "203.0.113.7, 172.16.0.5" }),
-        2
-      )
-    ).toBe("203.0.113.7");
-  });
-
-  it("ignores a spoofed left-most entry", () => {
-    expect(
-      resolveClientIp(
-        headersWith({ "x-forwarded-for": "6.6.6.6, 203.0.113.7, 172.16.0.5" }),
-        2
-      )
-    ).toBe("203.0.113.7");
-  });
-
-  it("falls back to the first entry when the list is shorter than the hop count", () => {
-    expect(
-      resolveClientIp(headersWith({ "x-forwarded-for": "203.0.113.7" }), 2)
-    ).toBe("203.0.113.7");
-    expect(
-      resolveClientIp(headersWith({ "x-forwarded-for": "203.0.113.7" }), 5)
-    ).toBe("203.0.113.7");
-  });
-});
-
-describe("resolveClientIp with no proxy (TRUSTED_PROXY_HOPS=0)", () => {
-  it("trusts neither header and returns one fixed bucket", () => {
-    // Next fills x-forwarded-for from the socket only when the client sent
-    // none, so a client that sends its own wins. There is no trustworthy
-    // address to read, so everyone shares one (over-limiting) bucket.
-    expect(
-      resolveClientIp(
-        headersWith({
-          "x-forwarded-for": "203.0.113.7",
-          "x-real-ip": "198.51.100.4",
-        }),
-        0
-      )
-    ).toBe("untrusted");
-    expect(resolveClientIp(headersWith({}), 0)).toBe("untrusted");
-  });
-});
-
-describe("getClientIp", () => {
-  it("applies TRUSTED_PROXY_HOPS, which defaults to 1", () => {
-    // vitest.config.ts does not set TRUSTED_PROXY_HOPS, so the default applies.
-    expect(
-      getClientIp({
-        headers: headersWith({ "x-forwarded-for": "6.6.6.6, 203.0.113.7" }),
-      })
-    ).toBe("203.0.113.7");
-  });
-});
-
-describe("TRUSTED_PROXY_HOPS", () => {
-  const spoofed = headersWith({ "x-forwarded-for": "6.6.6.6, 203.0.113.7" });
-
-  async function loadWith(value: string) {
-    vi.resetModules();
-    vi.stubEnv("TRUSTED_PROXY_HOPS", value);
-    return import("@/lib/client-ip");
-  }
-
-  afterEach(() => {
-    vi.unstubAllEnvs();
-    vi.resetModules();
-  });
-
-  it("is read by getClientIp", async () => {
-    expect((await loadWith("0")).getClientIp({ headers: spoofed })).toBe(
-      "untrusted"
-    );
-    expect((await loadWith("2")).getClientIp({ headers: spoofed })).toBe(
-      "6.6.6.6"
-    );
-  });
-
-  it("falls back to 1 when blank", async () => {
-    expect((await loadWith("")).getClientIp({ headers: spoofed })).toBe(
+describe("resolveClientIp with a public peer (direct access)", () => {
+  it("returns the peer and ignores a forged X-Forwarded-For", () => {
+    expect(resolveClientIp(viaPeer("203.0.113.7", "6.6.6.6"), true)).toBe(
       "203.0.113.7"
     );
+    expect(
+      resolveClientIp(viaPeer("203.0.113.7", "10.0.0.1, 6.6.6.6"), true)
+    ).toBe("203.0.113.7");
   });
 
-  it("refuses to boot with a negative, fractional or non-numeric value", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
-    for (const bad of ["-1", "1.5", "abc"]) {
-      await expect(loadWith(bad)).rejects.toThrow(
-        "Invalid environment variables"
-      );
+  it("returns a public IPv6 peer", () => {
+    expect(resolveClientIp(viaPeer("2001:db8::1", "6.6.6.6"), true)).toBe(
+      "2001:db8::1"
+    );
+  });
+
+  it("does not trust an address just outside a private range", () => {
+    for (const peer of [
+      "172.32.0.1",
+      "172.15.255.255",
+      "11.0.0.1",
+      "192.169.0.1",
+      "169.253.0.1",
+      "fec0::1",
+    ]) {
+      expect(resolveClientIp(viaPeer(peer, "6.6.6.6"), true)).toBe(peer);
     }
   });
 });
 
+describe("resolveClientIp with a trusted peer (reverse proxy)", () => {
+  it("takes the entry the proxy appended, not the forged left-most one", () => {
+    expect(
+      resolveClientIp(viaPeer("172.18.0.2", "6.6.6.6, 203.0.113.7"), true)
+    ).toBe("203.0.113.7");
+  });
+
+  it("returns the only entry a proxy that replaces the header sends", () => {
+    expect(resolveClientIp(viaPeer("127.0.0.1", "203.0.113.7"), true)).toBe(
+      "203.0.113.7"
+    );
+  });
+
+  it("skips several private proxies from the right", () => {
+    expect(
+      resolveClientIp(
+        viaPeer(
+          "172.18.0.2",
+          "6.6.6.6, 203.0.113.7, 10.0.0.5, 192.168.1.1, 169.254.1.1"
+        ),
+        true
+      )
+    ).toBe("203.0.113.7");
+  });
+
+  it("stops at the first untrusted entry from the right", () => {
+    // A public address in the middle is where the trusted chain ends. What sits
+    // left of it is the client's claim.
+    expect(
+      resolveClientIp(
+        viaPeer("10.0.0.2", "6.6.6.6, 203.0.113.7, 198.51.100.1"),
+        true
+      )
+    ).toBe("198.51.100.1");
+  });
+
+  it("returns the left-most entry when every entry is private (LAN client)", () => {
+    expect(
+      resolveClientIp(viaPeer("10.0.0.2", "192.168.1.50, 10.0.0.1"), true)
+    ).toBe("192.168.1.50");
+  });
+
+  it("returns the peer when X-Forwarded-For is missing, empty or blank", () => {
+    expect(resolveClientIp(viaPeer("10.0.0.2"), true)).toBe("10.0.0.2");
+    expect(resolveClientIp(viaPeer("10.0.0.2", ""), true)).toBe("10.0.0.2");
+    expect(resolveClientIp(viaPeer("10.0.0.2", " , "), true)).toBe("10.0.0.2");
+  });
+
+  it("trims whitespace and skips empty entries", () => {
+    expect(
+      resolveClientIp(viaPeer("10.0.0.2", "9.9.9.9,,  203.0.113.7  ,"), true)
+    ).toBe("203.0.113.7");
+  });
+
+  it("returns an invalid entry rather than skipping past it", () => {
+    expect(
+      resolveClientIp(viaPeer("10.0.0.2", "203.0.113.7, not-an-ip"), true)
+    ).toBe("not-an-ip");
+  });
+
+  it("caps the length of an invalid entry used as a rate-limit key", () => {
+    const junk = "x".repeat(5000);
+    expect(resolveClientIp(viaPeer("10.0.0.2", junk), true)).toHaveLength(64);
+  });
+
+  it("handles IPv6 clients and proxies", () => {
+    expect(
+      resolveClientIp(
+        viaPeer("::1", "6.6.6.6, 2001:db8::1, fd00::5, fe80::1"),
+        true
+      )
+    ).toBe("2001:db8::1");
+    expect(resolveClientIp(viaPeer("fd12:3456::2", "2001:db8::9"), true)).toBe(
+      "2001:db8::9"
+    );
+  });
+
+  it("treats IPv4-mapped IPv6 like the IPv4 address", () => {
+    expect(
+      resolveClientIp(viaPeer("::ffff:172.18.0.2", "203.0.113.7"), true)
+    ).toBe("203.0.113.7");
+    expect(
+      resolveClientIp(viaPeer("10.0.0.2", "203.0.113.7, ::ffff:10.0.0.9"), true)
+    ).toBe("203.0.113.7");
+    expect(
+      resolveClientIp(viaPeer("10.0.0.2", "::ffff:203.0.113.7"), true)
+    ).toBe("203.0.113.7");
+    // A mapped public peer is a public peer, so a forged header is ignored.
+    expect(
+      resolveClientIp(viaPeer("::ffff:203.0.113.7", "6.6.6.6"), true)
+    ).toBe("203.0.113.7");
+  });
+
+  it("ignores x-real-ip, which a client can set behind a proxy that leaves it alone", () => {
+    const headers = viaPeer("10.0.0.2", "203.0.113.7");
+    headers.set("x-real-ip", "6.6.6.6");
+    expect(resolveClientIp(headers, true)).toBe("203.0.113.7");
+    expect(
+      resolveClientIp(
+        headersWith({
+          [PEER_IP_HEADER]: "203.0.113.7",
+          "x-real-ip": "6.6.6.6",
+        }),
+        true
+      )
+    ).toBe("203.0.113.7");
+  });
+});
+
+describe("resolveClientIp without the server wrapper", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("in production returns one shared bucket and ignores X-Forwarded-For", () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(
+      resolveClientIp(headersWith({ "x-forwarded-for": "6.6.6.6" }), true)
+    ).toBe(UNKNOWN_CLIENT_IP);
+    expect(resolveClientIp(headersWith({}), true)).toBe(UNKNOWN_CLIENT_IP);
+  });
+
+  it("in production warns once that the app must be started through server.mjs", async () => {
+    vi.resetModules();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fresh = await import("@/lib/client-ip");
+    fresh.resolveClientIp(headersWith({}), true);
+    fresh.resolveClientIp(headersWith({}), true);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]?.[0])).toContain("server.mjs");
+  });
+
+  it("outside production falls back to the right-most X-Forwarded-For entry", () => {
+    expect(
+      resolveClientIp(
+        headersWith({ "x-forwarded-for": "6.6.6.6, 203.0.113.7" }),
+        false
+      )
+    ).toBe("203.0.113.7");
+    expect(resolveClientIp(headersWith({}), false)).toBe(UNKNOWN_CLIENT_IP);
+  });
+});
+
+describe("getClientIp", () => {
+  it("uses the peer header (tests run outside production)", () => {
+    expect(getClientIp({ headers: viaPeer("203.0.113.7", "6.6.6.6") })).toBe(
+      "203.0.113.7"
+    );
+  });
+});
+
+describe("normalizePeerAddress", () => {
+  it("unwraps IPv4-mapped IPv6 and leaves everything else alone", () => {
+    expect(normalizePeerAddress("::ffff:1.2.3.4")).toBe("1.2.3.4");
+    expect(normalizePeerAddress("::FFFF:1.2.3.4")).toBe("1.2.3.4");
+    expect(normalizePeerAddress("1.2.3.4")).toBe("1.2.3.4");
+    expect(normalizePeerAddress("2001:db8::1")).toBe("2001:db8::1");
+    expect(normalizePeerAddress(undefined)).toBeUndefined();
+  });
+});
+
+describe("stampPeerIp (server.mjs)", () => {
+  it("replaces a client-sent peer header with the socket address", () => {
+    const req = {
+      headers: { [PEER_IP_HEADER]: "10.0.0.1", host: "x" } as Record<
+        string,
+        string | string[] | undefined
+      >,
+      socket: { remoteAddress: "::ffff:203.0.113.7" },
+    };
+    stampPeerIp(req);
+    expect(req.headers[PEER_IP_HEADER]).toBe("203.0.113.7");
+    expect(req.headers.host).toBe("x");
+  });
+
+  it("removes the header when the socket has no address", () => {
+    const req = {
+      headers: { [PEER_IP_HEADER]: "10.0.0.1" } as Record<
+        string,
+        string | string[] | undefined
+      >,
+      socket: { remoteAddress: undefined },
+    };
+    stampPeerIp(req);
+    expect(PEER_IP_HEADER in req.headers).toBe(false);
+  });
+
+  it("over a real socket: a forged peer header cannot make a direct client look private", async () => {
+    const server = createServer((req, res) => {
+      stampPeerIp(req);
+      res.end(String(req.headers[PEER_IP_HEADER]));
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve)
+    );
+    const { port } = server.address() as AddressInfo;
+    const body = await new Promise<string>((resolve, reject) => {
+      const req = httpRequest(
+        {
+          host: "127.0.0.1",
+          port,
+          headers: {
+            [PEER_IP_HEADER]: "6.6.6.6",
+            "x-forwarded-for": "7.7.7.7",
+          },
+        },
+        (res) => {
+          let data = "";
+          res.on("data", (chunk) => {
+            data += chunk;
+          });
+          res.on("end", () => resolve(data));
+        }
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    server.close();
+    // The loopback client is what the socket says, never the forged value.
+    expect(body).toBe("127.0.0.1");
+  });
+});
+
 describe("withTrustedClientIp", () => {
+  // Production, but started with plain `next start`: no peer header, so no
+  // address is trustworthy and the private header must stay absent.
+  function inProductionWithoutWrapper() {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
   function post(headers: Record<string, string>) {
     return new Request("http://localhost:3000/api/auth/sign-in/email", {
       method: "POST",
@@ -205,7 +309,10 @@ describe("withTrustedClientIp", () => {
 
   it("sets the private header to the trusted address", () => {
     const request = withTrustedClientIp(
-      post({ "x-forwarded-for": "6.6.6.6, 203.0.113.7" })
+      post({
+        [PEER_IP_HEADER]: "172.18.0.2",
+        "x-forwarded-for": "6.6.6.6, 203.0.113.7",
+      })
     );
     expect(request.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
   });
@@ -214,22 +321,30 @@ describe("withTrustedClientIp", () => {
     const request = withTrustedClientIp(
       post({
         [CLIENT_IP_HEADER]: "6.6.6.6",
-        "x-forwarded-for": "203.0.113.7",
+        [PEER_IP_HEADER]: "203.0.113.7",
       })
     );
     expect(request.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
   });
 
-  it("removes a client-supplied value when no address can be trusted", () => {
+  it("ignores a forged X-Forwarded-For from a direct public client", () => {
     const request = withTrustedClientIp(
-      post({ [CLIENT_IP_HEADER]: "6.6.6.6" })
+      post({ [PEER_IP_HEADER]: "203.0.113.7", "x-forwarded-for": "6.6.6.6" })
+    );
+    expect(request.headers.get(CLIENT_IP_HEADER)).toBe("203.0.113.7");
+  });
+
+  it("removes a client-supplied value when no address can be trusted", () => {
+    inProductionWithoutWrapper();
+    const request = withTrustedClientIp(
+      post({ [CLIENT_IP_HEADER]: "6.6.6.6", "x-forwarded-for": "5.5.5.5" })
     );
     expect(request.headers.has(CLIENT_IP_HEADER)).toBe(false);
   });
 
   it("keeps method, url, other headers and the body", async () => {
     const request = withTrustedClientIp(
-      post({ cookie: "a=b", "x-forwarded-for": "203.0.113.7" })
+      post({ cookie: "a=b", [PEER_IP_HEADER]: "203.0.113.7" })
     );
     expect(request.method).toBe("POST");
     expect(request.url).toBe("http://localhost:3000/api/auth/sign-in/email");
@@ -243,7 +358,7 @@ describe("withTrustedClientIp", () => {
         method: "POST",
         headers: {
           "content-type": "application/x-www-form-urlencoded",
-          "x-forwarded-for": "203.0.113.7",
+          [PEER_IP_HEADER]: "203.0.113.7",
         },
         body: "code=abc&state=xyz",
       })
@@ -260,7 +375,7 @@ describe("withTrustedClientIp", () => {
       const request = withTrustedClientIp(
         new Request("http://localhost:3000/api/auth/get-session?x=1", {
           method,
-          headers: { "x-forwarded-for": "203.0.113.7" },
+          headers: { [PEER_IP_HEADER]: "203.0.113.7" },
         })
       );
       expect(request.method).toBe(method);
@@ -303,7 +418,11 @@ describe("withTrustedClientIp", () => {
     it("keeps method, url, headers and the streamed body", async () => {
       const request = withTrustedClientIp(
         nextRouteHandlerProxy(
-          post({ cookie: "a=b", "x-forwarded-for": "6.6.6.6, 203.0.113.7" })
+          post({
+            cookie: "a=b",
+            [PEER_IP_HEADER]: "172.18.0.2",
+            "x-forwarded-for": "6.6.6.6, 203.0.113.7",
+          })
         )
       );
       expect(request.method).toBe("POST");
@@ -318,7 +437,7 @@ describe("withTrustedClientIp", () => {
         nextRouteHandlerProxy(
           post({
             [CLIENT_IP_HEADER]: "6.6.6.6",
-            "x-forwarded-for": "203.0.113.7",
+            [PEER_IP_HEADER]: "203.0.113.7",
           })
         )
       );
@@ -326,6 +445,7 @@ describe("withTrustedClientIp", () => {
     });
 
     it("still drops a client-supplied private header with no trusted address", () => {
+      inProductionWithoutWrapper();
       const request = withTrustedClientIp(
         nextRouteHandlerProxy(post({ [CLIENT_IP_HEADER]: "6.6.6.6" }))
       );
@@ -344,7 +464,7 @@ describe("withTrustedClientIp", () => {
       headers: new Headers({
         "content-type": "application/json",
         [CLIENT_IP_HEADER]: "6.6.6.6",
-        "x-forwarded-for": "203.0.113.7",
+        [PEER_IP_HEADER]: "203.0.113.7",
       }),
       body: new ReadableStream<Uint8Array>({
         start(stream) {

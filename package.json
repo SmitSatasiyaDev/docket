@@ -37,7 +37,7 @@
     "dev:fresh": "node -e \"require('fs').rmSync('.next',{recursive:true,force:true})\" && pnpm dev",
     "dev:webpack": "concurrently -n next,worker -c blue,yellow \"next dev\" \"tsx --watch scripts/worker.ts\"",
     "build": "next build",
-    "start": "next start",
+    "start": "node server.mjs",
     "lint": "biome check",
     "lint:fix": "biome check --write",
     "format": "biome format --write",

@@ -28,10 +28,11 @@
 
 set -euo pipefail
 
-# Call the .bin shims instead of `pnpm start` / `pnpm worker:start`: a pnpm
+# Call node / the .bin shim instead of `pnpm start` / `pnpm worker:start`: a pnpm
 # wrapper per child costs another Node process and puts another hop between
-# Docker's SIGTERM and the process that has to act on it.
-NEXT_BIN="node_modules/.bin/next"
+# Docker's SIGTERM and the process that has to act on it. The web server is
+# `node server.mjs`, not `next start`: it records each request's TCP peer so
+# per-IP rate limits cannot be forged (see lib/client-ip.ts).
 TSX_BIN="node_modules/.bin/tsx"
 
 role="${DOCKET_ROLE:-all}"
@@ -92,7 +93,7 @@ case "$role" in
     ;;
   app)
     echo "[entrypoint] role=app — starting web server"
-    exec "$NEXT_BIN" start
+    exec node server.mjs
     ;;
   worker)
     echo "[entrypoint] role=worker — starting background worker"
@@ -103,7 +104,7 @@ esac
 # ── role=all: supervise the web server and the worker in one container ────────
 echo "[entrypoint] role=all — starting web server and background worker"
 
-"$NEXT_BIN" start &
+node server.mjs &
 web_pid=$!
 
 "$TSX_BIN" scripts/worker.ts &

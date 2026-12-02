@@ -4,7 +4,11 @@ import { createAuthMiddleware } from "better-auth/api";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { enforceAuthPolicy } from "@/lib/auth-policy";
-import { AUTH_ADVANCED_IP_OPTIONS, withTrustedClientIp } from "@/lib/client-ip";
+import {
+  AUTH_ADVANCED_IP_OPTIONS,
+  PEER_IP_HEADER,
+  withTrustedClientIp,
+} from "@/lib/client-ip";
 
 // The real Better Auth library, wired like lib/auth.ts (private client-IP
 // header, Docket's rate-limit storage, per-email limits in hooks.before), with
@@ -102,6 +106,10 @@ function post(
         headers: {
           "content-type": "application/json",
           origin: BASE_URL,
+          // Behind a reverse proxy on the Docker network: server.mjs records
+          // the proxy as the peer, and the proxy appended `proxyIp` (the
+          // address it saw) to whatever the client sent.
+          [PEER_IP_HEADER]: "172.18.0.2",
           "x-forwarded-for": clientForwardedFor
             ? `${clientForwardedFor}, ${proxyIp}`
             : proxyIp,
@@ -145,6 +153,33 @@ describe("Better Auth's per-IP limiter", () => {
       { proxyIp: "203.0.113.9", clientForwardedFor: "10.0.0.50" }
     );
     expect(other.status).toBe(401);
+  });
+
+  it("is not bypassed by rotating X-Forwarded-For when the port is reached directly", async () => {
+    const auth = createTestAuth();
+    const statuses: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const response = await auth.handler(
+        withTrustedClientIp(
+          new Request(`${BASE_URL}/api/auth/sign-in/email`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              origin: BASE_URL,
+              // No proxy: the peer is the client, a public address.
+              [PEER_IP_HEADER]: "203.0.113.7",
+              "x-forwarded-for": `10.0.0.${i}`,
+            },
+            body: JSON.stringify({
+              email: `guess-${i}@example.com`,
+              password: "wrong-password",
+            }),
+          })
+        )
+      );
+      statuses.push(response.status);
+    }
+    expect(statuses).toEqual([401, 401, 401, 429]);
   });
 
   it("is not bypassed by a client-supplied private header", async () => {

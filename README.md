@@ -280,7 +280,6 @@ The full annotated list is in [`.env.example`](.env.example) and
 
 | Variable | What it is |
 |----------|------------|
-| `TRUSTED_PROXY_HOPS` | How many reverse proxies in front of Docket add to `X-Forwarded-For`. Rate limits (ticket form, customer replies, sign-in) are keyed by the address the outermost trusted proxy saw. Defaults to `1`, right for one proxy such as nginx, Caddy or Traefik, including the one built into Dokploy or Coolify. Use `2` with a CDN in front of the proxy. Use `0` only if Docket is exposed directly to the internet: no address can be trusted then, so per-IP limits share one bucket and per-account limits do the protecting. Setting it too low behind a CDN limits every visitor as one address; too high lets a client spoof its address. See [docs/deployment-and-zammad-migration.md](docs/deployment-and-zammad-migration.md#6-put-a-reverse-proxy-in-front-tls). |
 
 **Email (optional)**
 

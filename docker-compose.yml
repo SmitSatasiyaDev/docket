@@ -93,7 +93,7 @@ services:
     # Coolify)? Replace the ports block with `expose: ["3000"]` so nothing binds
     # a host port.
     # HOST_PORT, not PORT: `env_file: .env` passes every var into the container,
-    # and `next start` itself consumes PORT — so naming this PORT would make one
+    # and the server (`server.mjs`) itself consumes PORT — so naming this PORT would make one
     # variable silently change the container's internal bind port too, breaking
     # both this mapping and the image's HEALTHCHECK (which probes :3000).
     ports:

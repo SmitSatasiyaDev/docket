@@ -143,8 +143,8 @@ export const auth = betterAuth({
   },
   // Better Auth's per-IP limiter (on in production only, its default) and the
   // session `ip_address` read the client IP from a private header that
-  // app/api/auth/[...all]/route.ts sets from TRUSTED_PROXY_HOPS and always
-  // overwrites — never from the spoofable left-most X-Forwarded-For. Its
+  // app/api/auth/[...all]/route.ts sets from lib/client-ip.ts and always
+  // overwrites — never from a client-controlled X-Forwarded-For. Its
   // default rules are kept; the counters live in Postgres so they survive a
   // restart and are shared by every replica.
   // `backgroundTasks` makes the reset email (render, queue, audit) run after
