@@ -7,7 +7,7 @@ Notable changes to Docket. The format follows
 Docket is below 1.0.0, so a minor version bump can still contain a breaking change.
 Anything needing manual work on upgrade is called out under **Upgrade notes**.
 
-## [Unreleased]
+## [0.10.0] - 2026-12-03
 
 ### Security
 
@@ -431,7 +431,8 @@ Replying by email, satisfaction ratings after a request is closed, a spreadsheet
 of the request list itself, one-click deploy buttons, and attachments and webhooks in the
 public API. See the Roadmap in the README.
 
-[Unreleased]: https://github.com/stack256org/docket/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/stack256org/docket/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/stack256org/docket/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stack256org/docket/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stack256org/docket/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stack256org/docket/compare/v0.6.0...v0.7.0
