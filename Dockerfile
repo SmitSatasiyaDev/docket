@@ -8,7 +8,8 @@ FROM node:26-alpine AS base
 # one, and the runner needs pnpm too: the compose files run `pnpm setup`,
 # `pnpm start` and `pnpm worker:start`, and scripts/setup.ts calls `pnpm db:migrate`.
 ARG PNPM_VERSION=11.6.0
-RUN npm install --global pnpm@${PNPM_VERSION}
+RUN npm install --global pnpm@${PNPM_VERSION} \
+  && npm cache clean --force
 WORKDIR /app
 
 # ── Install dependencies (cached on lockfile) ─────────────────────────────────
