@@ -5,6 +5,7 @@ import {
   isValidElement,
   type ReactNode,
   type Ref,
+  use,
   useMemo,
 } from "react";
 import { cn } from "@/lib/utils";
@@ -26,11 +27,42 @@ function composeRefs<T>(...refs: Array<Ref<T> | null | undefined>) {
   };
 }
 
+const REACT_LAZY_TYPE = Symbol.for("react.lazy");
+
+/** A Server Component's element can reach this Client Component as a lazy
+ * reference (`$$typeof: react.lazy`) instead of a plain element: the Flight
+ * client wraps an element in one while a chunk it depends on is unresolved
+ * (in `next dev`, its debug owner/stack chunks). `isValidElement` is false for
+ * it, so without unwrapping, SSR emits the child unmerged while the client —
+ * where the chunk has resolved — merges, and hydration mismatches. `use()`
+ * reads the chunk's thenable, suspending only if it is still pending. */
+function unwrapLazy(node: ReactNode): ReactNode {
+  let current = node;
+  while (
+    typeof current === "object" &&
+    current !== null &&
+    (current as { $$typeof?: symbol }).$$typeof === REACT_LAZY_TYPE
+  ) {
+    current = use(
+      (current as unknown as { _payload: PromiseLike<ReactNode> })._payload
+    );
+  }
+  return current;
+}
+
 /** Merges its props onto a single child instead of rendering a DOM node, backing
  * `asChild` without a radix-ui dependency; both refs are composed. That composed
  * ref must stay memoized — callers like Floating UI's `refs.setReference` set
  * state on every ref call, so a fresh identity per render loops forever. */
-export function Slot({ children, className, ref, ...props }: SlotProps) {
+export function Slot({
+  children: rawChildren,
+  className,
+  ref,
+  ...props
+}: SlotProps) {
+  // `use` may run conditionally; `useMemo` below must still run every render.
+  const children = unwrapLazy(rawChildren);
+
   const childRef = isValidElement(children)
     ? ((children.props as { ref?: Ref<HTMLElement> }).ref ?? null)
     : null;
