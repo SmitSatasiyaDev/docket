@@ -5,7 +5,7 @@ customer support ticketing system built with Next.js, Drizzle ORM, and Postgres.
 
 ## Getting started
 
-**Prerequisites:** Node.js 22+, pnpm 11+, and either Docker or a local Postgres.
+**Prerequisites:** Node.js 22+ (CI and the Docker image use 26), pnpm 11+, and either Docker or a local Postgres.
 
 ```bash
 git clone <your-fork-url>

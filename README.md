@@ -221,7 +221,7 @@ sent. That is enough to try the whole product before setting up SMTP.
 
 For local development without Docker.
 
-**You will need:** Node.js 22 or newer, pnpm 11 or newer, and PostgreSQL 16 or newer. If
+**You will need:** Node.js 22 or newer (the Docker image and CI use 26), pnpm 11 or newer, and PostgreSQL 16 or newer. If
 you would rather not install Postgres, `pnpm db:local` starts a bundled one.
 
 ```bash
@@ -509,7 +509,8 @@ service and a one-off **migrate** step, not just the web process.
 
 ### A plain server
 
-1. Install Node.js 22, PostgreSQL 16 and pnpm.
+1. Install Node.js 26 (22 also works), PostgreSQL 16 and pnpm. The official Node.js 25+
+   Linux binaries need `libatomic` (the `libatomic1` package on Debian and Ubuntu).
 2. Clone the repository, run `pnpm install`, and set up `.env`.
 3. Build and prepare it:
    ```bash

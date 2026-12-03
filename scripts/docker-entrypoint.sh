@@ -24,7 +24,7 @@
 #                                `all`/`migrate`, false otherwise.
 #
 # bash, not sh: `wait -n PID` (used to notice either child dying) needs bash, and
-# the base image is node:22-alpine, so the Dockerfile installs it.
+# the base image is node:26-alpine, so the Dockerfile installs it.
 
 set -euo pipefail
 

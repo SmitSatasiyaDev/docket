@@ -1,8 +1,14 @@
 # syntax=docker/dockerfile:1
 
-# ── Base image with pnpm enabled ──────────────────────────────────────────────
-FROM node:22-alpine AS base
-RUN corepack enable
+# ── Base image with pnpm installed ────────────────────────────────────────────
+FROM node:26-alpine AS base
+# Official node images from 25 on no longer ship Corepack, so `corepack enable`
+# is gone; install pnpm from npm instead. Keep PNPM_VERSION equal to the
+# `packageManager` field in package.json. Every stage below derives from this
+# one, and the runner needs pnpm too: the compose files run `pnpm setup`,
+# `pnpm start` and `pnpm worker:start`, and scripts/setup.ts calls `pnpm db:migrate`.
+ARG PNPM_VERSION=11.6.0
+RUN npm install --global pnpm@${PNPM_VERSION}
 WORKDIR /app
 
 # ── Install dependencies (cached on lockfile) ─────────────────────────────────
@@ -67,7 +73,7 @@ COPY --from=build --chown=node:node /app/.next ./.next
 RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
 
 # scripts/docker-entrypoint.sh is bash (`wait -n` supervises web + worker), and
-# node:22-alpine ships only busybox sh. The repo tracks scripts as mode 644, so
+# node:26-alpine ships only busybox sh. The repo tracks scripts as mode 644, so
 # set the exec bit here rather than relying on the checkout.
 RUN apk add --no-cache bash \
   && chmod +x /app/scripts/docker-entrypoint.sh
