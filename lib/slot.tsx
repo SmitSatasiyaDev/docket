@@ -35,7 +35,9 @@ const REACT_LAZY_TYPE = Symbol.for("react.lazy");
  * (in `next dev`, its debug owner/stack chunks). `isValidElement` is false for
  * it, so without unwrapping, SSR emits the child unmerged while the client —
  * where the chunk has resolved — merges, and hydration mismatches. `use()`
- * reads the chunk's thenable, suspending only if it is still pending. */
+ * reads the chunk's thenable, suspending only if it is still pending. A plain
+ * `React.lazy()` object has a non-thenable payload (`use()` would throw
+ * "unsupported type"), so it is returned as-is for React to resolve itself. */
 function unwrapLazy(node: ReactNode): ReactNode {
   let current = node;
   while (
@@ -43,9 +45,13 @@ function unwrapLazy(node: ReactNode): ReactNode {
     current !== null &&
     (current as { $$typeof?: symbol }).$$typeof === REACT_LAZY_TYPE
   ) {
-    current = use(
-      (current as unknown as { _payload: PromiseLike<ReactNode> })._payload
-    );
+    const payload = (
+      current as unknown as { _payload?: PromiseLike<ReactNode> }
+    )._payload;
+    if (typeof payload?.then !== "function") {
+      break;
+    }
+    current = use(payload);
   }
   return current;
 }

@@ -1,4 +1,10 @@
-import { createElement, type ReactNode, Suspense } from "react";
+import {
+  type ComponentType,
+  createElement,
+  lazy,
+  type ReactNode,
+  Suspense,
+} from "react";
 import { renderToString } from "react-dom/server";
 import { prerender } from "react-dom/static";
 import { describe, expect, it } from "vitest";
@@ -99,5 +105,20 @@ describe("Slot with lazy children (Flight blocked element)", () => {
 
     expect(html).toContain('class="btn btn-outline own"');
     expect(html).toContain('data-slot="mine"');
+  });
+
+  it("leaves a plain React.lazy child (non-thenable payload) for React to render", async () => {
+    // `React.lazy()` objects carry `{ _status, _result }` in `_payload`, not a
+    // thenable, so `use()` would throw "unsupported type" on it.
+    const lazyChild = lazy(() =>
+      Promise.resolve({ default: "from lazy" as unknown as ComponentType })
+    ) as unknown as ReactNode;
+
+    const { prelude } = await prerender(
+      createElement(Suspense, { fallback: "loading" }, slot(lazyChild))
+    );
+    const html = await new Response(prelude).text();
+
+    expect(html).toContain("from lazy");
   });
 });
